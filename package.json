@@ -1,0 +1,17 @@
+﻿{
+  "name": "nevalia-turnos",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Sistema de 4to turno: calendario rotativo justo, cálculo de bruto/líquido y registro de pagos. Cloudflare Workers + D1.",
+  "scripts": {
+    "dev": "wrangler dev",
+    "db:local": "wrangler d1 execute nevalia-turnos --local --file schema.sql",
+    "db:remote": "wrangler d1 execute nevalia-turnos --remote --file schema.sql",
+    "deploy": "wrangler deploy",
+    "icons": "node scripts/make-icons.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.20.0"
+  }
+}

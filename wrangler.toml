@@ -1,0 +1,16 @@
+﻿name = "nevalia-turnos"
+main = "src/worker.js"
+compatibility_date = "2025-06-01"
+
+# Archivos estáticos (la app PWA). Las rutas /api/* las atiende el Worker.
+[assets]
+directory = "public"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+# Base de datos D1. Reemplaza database_id por el que te entregue:
+#   npx wrangler d1 create nevalia-turnos
+[[d1_databases]]
+binding = "DB"
+database_name = "nevalia-turnos"
+database_id = "4376d821-698f-48f0-a879-f74bfab726b5"

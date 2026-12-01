@@ -1,0 +1,422 @@
+// Cuarto Turno — API (Cloudflare Worker + D1)
+// Los archivos estáticos de /public los sirve Cloudflare; aquí sólo llegan /api/*.
+
+const SESSION_COOKIE = "ct_session";
+const SESSION_DAYS = 30;
+const PBKDF2_ITERATIONS = 100000; // máximo permitido en Workers
+
+export const DEFAULT_SETTINGS = {
+  team_name: "Cuarto Turno",
+  pattern: "DDNNLLLL",          // D = día, N = noche, L = libre
+  cycle_start: "2026-01-01",    // día 0 del ciclo
+  shift_hours: "12",
+  retencion_pct: "15.25",       // retención honorarios 2026
+  utm: "70000",                 // valor UTM para impuesto único (actualizar mensualmente)
+  holiday_pct: "50",            // recargo por trabajar en feriado
+  sunday_is_holiday: "0",
+  holidays: [
+    "2026-01-01", "2026-04-03", "2026-04-04", "2026-05-01", "2026-05-21", "2026-06-21",
+    "2026-06-29", "2026-07-16", "2026-08-15", "2026-09-18", "2026-09-19", "2026-10-12",
+    "2026-10-31", "2026-11-01", "2026-12-08", "2026-12-25",
+    "2027-01-01", "2027-03-26", "2027-03-27", "2027-05-01", "2027-05-21", "2027-06-21",
+    "2027-06-28", "2027-07-16", "2027-08-15", "2027-09-18", "2027-09-19", "2027-10-11",
+    "2027-10-31", "2027-11-01", "2027-12-08", "2027-12-25",
+  ].join("\n"),
+};
+
+const USER_PUBLIC_FIELDS =
+  "id, username, name, role, in_rotation, orden, active, start_date, rate_day, rate_night, " +
+  "pay_type, afp_name, afp_pct, health_pct, contract_kind, must_change_pw";
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
+    try {
+      return await route(request, env, url);
+    } catch (err) {
+      if (err instanceof HttpError) return json({ error: err.message }, err.status);
+      console.error(err);
+      return json({ error: "Error interno del servidor." }, 500);
+    }
+  },
+};
+
+class HttpError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+function json(data, status = 200, headers = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers },
+  });
+}
+
+async function body(request) {
+  try { return await request.json(); } catch { throw new HttpError(400, "Solicitud inválida."); }
+}
+
+// ---------- Rutas ----------
+
+async function route(request, env, url) {
+  const path = url.pathname.replace(/\/+$/, "");
+  const method = request.method;
+  const db = env.DB;
+
+  if (path === "/api/status" && method === "GET") {
+    const row = await db.prepare("SELECT COUNT(*) AS n FROM users").first();
+    return json({ needsSetup: row.n === 0 });
+  }
+
+  if (path === "/api/setup" && method === "POST") {
+    const row = await db.prepare("SELECT COUNT(*) AS n FROM users").first();
+    if (row.n > 0) throw new HttpError(409, "El sistema ya fue configurado.");
+    const b = await body(request);
+    const { username, name, password } = cleanCredentials(b, true);
+    const teamName = str(b.team_name, 60) || DEFAULT_SETTINGS.team_name;
+    const { hash, salt } = await hashPassword(password);
+    const res = await db.prepare(
+      `INSERT INTO users (username, name, pass_hash, salt, role, in_rotation, start_date)
+       VALUES (?, ?, ?, ?, 'admin', ?, ?)`
+    ).bind(username, name, hash, salt, b.in_rotation ? 1 : 0, today()).run();
+    await saveSettings(db, { team_name: teamName });
+    return createSession(db, res.meta.last_row_id, json({ ok: true }));
+  }
+
+  if (path === "/api/login" && method === "POST") {
+    const b = await body(request);
+    const username = str(b.username, 40).toLowerCase();
+    const password = typeof b.password === "string" ? b.password : "";
+    const user = await db.prepare("SELECT id, pass_hash, salt, active FROM users WHERE username = ?")
+      .bind(username).first();
+    const ok = user && user.active && (await verifyPassword(password, user.salt, user.pass_hash));
+    if (!ok) throw new HttpError(401, "Usuario o contraseña incorrectos.");
+    return createSession(db, user.id, json({ ok: true }));
+  }
+
+  if (path === "/api/logout" && method === "POST") {
+    const token = getCookie(request, SESSION_COOKIE);
+    if (token) await db.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(await sha256(token)).run();
+    return json({ ok: true }, 200, { "set-cookie": cookie("", 0) });
+  }
+
+  // ---- Todo lo siguiente requiere sesión ----
+  const me = await currentUser(request, db);
+  if (!me) throw new HttpError(401, "Tu sesión expiró. Vuelve a ingresar.");
+  const isAdmin = me.role === "admin";
+
+  if (path === "/api/bootstrap" && method === "GET") {
+    const settings = await loadSettings(db);
+    const users = (await db.prepare(
+      `SELECT ${USER_PUBLIC_FIELDS} FROM users ORDER BY orden, id`
+    ).all()).results;
+    const offsets = rotationOffsets(users, settings.pattern.length);
+    const team = users
+      .filter((u) => isAdmin || u.active)
+      .map((u) => isAdmin || u.id === me.id
+        ? { ...u, offset: offsets[u.id] ?? null }
+        : { id: u.id, name: u.name, in_rotation: u.in_rotation, active: u.active, start_date: u.start_date, offset: offsets[u.id] ?? null });
+    const payments = (isAdmin
+      ? await db.prepare("SELECT * FROM payments ORDER BY pay_date DESC, id DESC").all()
+      : await db.prepare("SELECT * FROM payments WHERE user_id = ? ORDER BY pay_date DESC, id DESC").bind(me.id).all()
+    ).results;
+    const overrides = (await db.prepare("SELECT user_id, day, shift, note FROM overrides").all()).results;
+    return json({ me: { ...me, offset: offsets[me.id] ?? null }, settings, team, payments, overrides });
+  }
+
+  if (path === "/api/me" && method === "PUT") {
+    const b = await body(request);
+    const p = payFields(b);
+    await db.prepare(
+      `UPDATE users SET pay_type = ?, afp_name = ?, afp_pct = ?, health_pct = ?, contract_kind = ? WHERE id = ?`
+    ).bind(p.pay_type, p.afp_name, p.afp_pct, p.health_pct, p.contract_kind, me.id).run();
+    return json({ ok: true });
+  }
+
+  if (path === "/api/me/password" && method === "POST") {
+    const b = await body(request);
+    const row = await db.prepare("SELECT pass_hash, salt FROM users WHERE id = ?").bind(me.id).first();
+    if (!(await verifyPassword(String(b.current || ""), row.salt, row.pass_hash)))
+      throw new HttpError(400, "La contraseña actual no coincide.");
+    const next = String(b.next || "");
+    if (next.length < 8) throw new HttpError(400, "La nueva contraseña debe tener al menos 8 caracteres.");
+    const { hash, salt } = await hashPassword(next);
+    await db.prepare("UPDATE users SET pass_hash = ?, salt = ?, must_change_pw = 0 WHERE id = ?")
+      .bind(hash, salt, me.id).run();
+    return json({ ok: true });
+  }
+
+  // ---- Administración ----
+  if (!isAdmin) throw new HttpError(403, "Sólo un administrador puede hacer esto.");
+
+  if (path === "/api/users" && method === "POST") {
+    const b = await body(request);
+    const { username, name, password } = cleanCredentials(b, true);
+    const exists = await db.prepare("SELECT 1 FROM users WHERE username = ?").bind(username).first();
+    if (exists) throw new HttpError(409, `El usuario "${username}" ya existe.`);
+    const f = userFields(b);
+    const p = payFields(b);
+    const { hash, salt } = await hashPassword(password);
+    const max = await db.prepare("SELECT COALESCE(MAX(orden), -1) AS m FROM users").first();
+    await db.prepare(
+      `INSERT INTO users (username, name, pass_hash, salt, role, in_rotation, orden, active, start_date,
+         rate_day, rate_night, pay_type, afp_name, afp_pct, health_pct, contract_kind, must_change_pw)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
+    ).bind(username, name, hash, salt, f.role, f.in_rotation, max.m + 1, f.start_date,
+      f.rate_day, f.rate_night, p.pay_type, p.afp_name, p.afp_pct, p.health_pct, p.contract_kind).run();
+    return json({ ok: true });
+  }
+
+  if (path === "/api/users/order" && method === "POST") {
+    const b = await body(request);
+    if (!Array.isArray(b.ids)) throw new HttpError(400, "Orden inválido.");
+    const stmts = b.ids.map((id, i) => db.prepare("UPDATE users SET orden = ? WHERE id = ?").bind(i, Number(id)));
+    if (stmts.length) await db.batch(stmts);
+    return json({ ok: true });
+  }
+
+  let m = path.match(/^\/api\/users\/(\d+)$/);
+  if (m && method === "PUT") {
+    const id = Number(m[1]);
+    const b = await body(request);
+    const name = str(b.name, 80);
+    if (!name) throw new HttpError(400, "El nombre es obligatorio.");
+    const f = userFields(b);
+    const p = payFields(b);
+    if (id === me.id && f.role !== "admin") throw new HttpError(400, "No puedes quitarte el rol de administrador.");
+    const active = b.active === false || b.active === 0 ? 0 : 1;
+    if (id === me.id && !active) throw new HttpError(400, "No puedes desactivar tu propia cuenta.");
+    await db.prepare(
+      `UPDATE users SET name = ?, role = ?, in_rotation = ?, active = ?, start_date = ?, rate_day = ?, rate_night = ?,
+         pay_type = ?, afp_name = ?, afp_pct = ?, health_pct = ?, contract_kind = ? WHERE id = ?`
+    ).bind(name, f.role, f.in_rotation, active, f.start_date, f.rate_day, f.rate_night,
+      p.pay_type, p.afp_name, p.afp_pct, p.health_pct, p.contract_kind, id).run();
+    if (b.password) {
+      const pw = String(b.password);
+      if (pw.length < 8) throw new HttpError(400, "La contraseña debe tener al menos 8 caracteres.");
+      const { hash, salt } = await hashPassword(pw);
+      await db.prepare("UPDATE users SET pass_hash = ?, salt = ?, must_change_pw = 1 WHERE id = ?").bind(hash, salt, id).run();
+      await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id).run();
+    }
+    if (!active) await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id).run();
+    return json({ ok: true });
+  }
+
+  if (m && method === "DELETE") {
+    const id = Number(m[1]);
+    if (id === me.id) throw new HttpError(400, "No puedes eliminar tu propia cuenta.");
+    await db.batch([
+      db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id),
+      db.prepare("DELETE FROM payments WHERE user_id = ?").bind(id),
+      db.prepare("DELETE FROM overrides WHERE user_id = ?").bind(id),
+      db.prepare("DELETE FROM users WHERE id = ?").bind(id),
+    ]);
+    return json({ ok: true });
+  }
+
+  if (path === "/api/settings" && method === "PUT") {
+    const b = await body(request);
+    const s = {};
+    if (b.team_name !== undefined) s.team_name = str(b.team_name, 60) || DEFAULT_SETTINGS.team_name;
+    if (b.pattern !== undefined) {
+      const pat = String(b.pattern).toUpperCase().replace(/[^DNL]/g, "");
+      if (pat.length < 2 || pat.length > 60) throw new HttpError(400, "El patrón debe tener entre 2 y 60 letras D, N o L.");
+      if (!/[DN]/.test(pat)) throw new HttpError(400, "El patrón debe incluir al menos un turno de día o de noche.");
+      s.pattern = pat;
+    }
+    if (b.cycle_start !== undefined) s.cycle_start = dateOrThrow(b.cycle_start, "Fecha de inicio del ciclo inválida.");
+    for (const k of ["shift_hours", "retencion_pct", "utm", "holiday_pct"]) {
+      if (b[k] !== undefined) {
+        const n = Number(b[k]);
+        if (!Number.isFinite(n) || n < 0) throw new HttpError(400, `Valor inválido en ${k}.`);
+        s[k] = String(n);
+      }
+    }
+    if (b.sunday_is_holiday !== undefined) s.sunday_is_holiday = b.sunday_is_holiday ? "1" : "0";
+    if (b.holidays !== undefined) {
+      const days = String(b.holidays).split(/[\s,;]+/).filter(Boolean);
+      for (const d of days) if (!isDate(d)) throw new HttpError(400, `Feriado con fecha inválida: ${d}`);
+      s.holidays = [...new Set(days)].sort().join("\n");
+    }
+    await saveSettings(db, s);
+    return json({ ok: true });
+  }
+
+  if (path === "/api/payments" && method === "POST") {
+    const b = await body(request);
+    const userId = Number(b.user_id);
+    const amount = Math.round(Number(b.amount));
+    if (!userId) throw new HttpError(400, "Selecciona a quién se le pagó.");
+    if (!Number.isFinite(amount) || amount <= 0) throw new HttpError(400, "El monto debe ser mayor a cero.");
+    const day = dateOrThrow(b.pay_date, "Fecha de pago inválida.");
+    await db.prepare("INSERT INTO payments (user_id, pay_date, amount, note, created_by) VALUES (?, ?, ?, ?, ?)")
+      .bind(userId, day, amount, str(b.note, 200), me.id).run();
+    return json({ ok: true });
+  }
+
+  m = path.match(/^\/api\/payments\/(\d+)$/);
+  if (m && method === "DELETE") {
+    await db.prepare("DELETE FROM payments WHERE id = ?").bind(Number(m[1])).run();
+    return json({ ok: true });
+  }
+
+  if (path === "/api/overrides" && method === "PUT") {
+    const b = await body(request);
+    const userId = Number(b.user_id);
+    const day = dateOrThrow(b.day, "Fecha inválida.");
+    if (!b.shift) {
+      await db.prepare("DELETE FROM overrides WHERE user_id = ? AND day = ?").bind(userId, day).run();
+    } else {
+      const shift = String(b.shift).toUpperCase();
+      if (!["D", "N", "L"].includes(shift)) throw new HttpError(400, "Turno inválido.");
+      await db.prepare(
+        `INSERT INTO overrides (user_id, day, shift, note) VALUES (?, ?, ?, ?)
+         ON CONFLICT(user_id, day) DO UPDATE SET shift = excluded.shift, note = excluded.note`
+      ).bind(userId, day, shift, str(b.note, 120)).run();
+    }
+    return json({ ok: true });
+  }
+
+  throw new HttpError(404, "Ruta no encontrada.");
+}
+
+// ---------- Reparto justo ----------
+// Todos usan el mismo patrón; cada integrante de la rotación parte desfasado
+// en partes iguales del ciclo: desfase_i = round(i * largo / N).
+export function rotationOffsets(users, cycleLength) {
+  const members = users.filter((u) => u.active && u.in_rotation);
+  const n = members.length;
+  const out = {};
+  members.forEach((u, i) => { out[u.id] = Math.round((i * cycleLength) / n) % cycleLength; });
+  return out;
+}
+
+// ---------- Validación ----------
+
+function str(v, max) { return typeof v === "string" ? v.trim().slice(0, max) : ""; }
+function isDate(s) { return typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s + "T00:00:00Z")); }
+function dateOrThrow(s, msg) { if (!isDate(s)) throw new HttpError(400, msg); return s; }
+function today() { return new Date().toISOString().slice(0, 10); }
+
+function cleanCredentials(b, requirePassword) {
+  const username = str(b.username, 40).toLowerCase();
+  const name = str(b.name, 80);
+  const password = typeof b.password === "string" ? b.password : "";
+  if (!/^[a-z0-9._-]{3,40}$/.test(username))
+    throw new HttpError(400, "El usuario debe tener 3 a 40 caracteres: letras, números, punto, guion o guion bajo.");
+  if (!name) throw new HttpError(400, "El nombre es obligatorio.");
+  if (requirePassword && password.length < 8) throw new HttpError(400, "La contraseña debe tener al menos 8 caracteres.");
+  return { username, name, password };
+}
+
+function userFields(b) {
+  const rate = (v) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= 0 ? n : 0; };
+  return {
+    role: b.role === "admin" ? "admin" : "worker",
+    in_rotation: b.in_rotation === false || b.in_rotation === 0 ? 0 : 1,
+    start_date: isDate(b.start_date) ? b.start_date : today(),
+    rate_day: rate(b.rate_day),
+    rate_night: rate(b.rate_night),
+  };
+}
+
+function payFields(b) {
+  const pct = (v, def) => { const n = Number(v); return Number.isFinite(n) && n >= 0 && n <= 40 ? n : def; };
+  return {
+    pay_type: b.pay_type === "contrato" ? "contrato" : "honorarios",
+    afp_name: str(b.afp_name, 40) || "Modelo",
+    afp_pct: pct(b.afp_pct, 10.58),
+    health_pct: pct(b.health_pct, 7),
+    contract_kind: b.contract_kind === "plazo_fijo" ? "plazo_fijo" : "indefinido",
+  };
+}
+
+// ---------- Settings ----------
+
+async function loadSettings(db) {
+  const rows = (await db.prepare("SELECT key, value FROM settings").all()).results;
+  const s = { ...DEFAULT_SETTINGS };
+  for (const r of rows) s[r.key] = r.value;
+  return s;
+}
+
+async function saveSettings(db, s) {
+  const stmts = Object.entries(s).map(([k, v]) =>
+    db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(k, String(v)));
+  if (stmts.length) await db.batch(stmts);
+}
+
+// ---------- Sesiones y contraseñas ----------
+
+async function currentUser(request, db) {
+  const token = getCookie(request, SESSION_COOKIE);
+  if (!token) return null;
+  const th = await sha256(token);
+  const row = await db.prepare(
+    `SELECT ${USER_PUBLIC_FIELDS.split(", ").map((f) => "u." + f).join(", ")}, s.expires_at
+     FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`
+  ).bind(th).first();
+  if (!row || !row.active || row.expires_at < Date.now()) {
+    if (row) await db.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(th).run();
+    return null;
+  }
+  delete row.expires_at;
+  return row;
+}
+
+async function createSession(db, userId, response) {
+  const token = b64url(crypto.getRandomValues(new Uint8Array(32)));
+  const maxAge = SESSION_DAYS * 86400;
+  await db.batch([
+    db.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(Date.now()),
+    db.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
+      .bind(await sha256(token), userId, Date.now() + maxAge * 1000),
+  ]);
+  response.headers.append("set-cookie", cookie(token, maxAge));
+  return response;
+}
+
+function cookie(value, maxAge) {
+  return `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+}
+
+function getCookie(request, name) {
+  const header = request.headers.get("cookie") || "";
+  for (const part of header.split(";")) {
+    const [k, ...v] = part.trim().split("=");
+    if (k === name) return v.join("=");
+  }
+  return null;
+}
+
+async function hashPassword(password, saltB64) {
+  const salt = saltB64 ? fromB64url(saltB64) : crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: PBKDF2_ITERATIONS }, key, 256);
+  return { hash: b64url(new Uint8Array(bits)), salt: b64url(salt) };
+}
+
+async function verifyPassword(password, salt, expected) {
+  const { hash } = await hashPassword(password, salt);
+  if (hash.length !== expected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < hash.length; i++) diff |= hash.charCodeAt(i) ^ expected.charCodeAt(i);
+  return diff === 0;
+}
+
+async function sha256(text) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return b64url(new Uint8Array(d));
+}
+
+function b64url(bytes) {
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromB64url(s) {
+  const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+}

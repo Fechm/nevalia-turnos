@@ -1,0 +1,856 @@
+import {
+  SHIFT_LABEL, AFPS, dayNum, dayStr, weekday, todayStr, daysInMonth, makeContext, shiftOf, plannedShift,
+  isHoliday, periodSummary, periodRange, shiftPeriod, periodLabel, PERIODS, fmtDay, monthName, dowShort, clp,
+  monthlyDeductions, grossByDay,
+} from "./calc.js";
+
+// ---------- Utilidades ----------
+const app = document.getElementById("app");
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+class ApiError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+
+async function api(method, path, data) {
+  const res = await fetch(path, {
+    method,
+    headers: data ? { "content-type": "application/json" } : {},
+    body: data ? JSON.stringify(data) : undefined,
+    credentials: "same-origin",
+  });
+  let payload = {};
+  try { payload = await res.json(); } catch { /* sin cuerpo */ }
+  if (!res.ok) {
+    if (res.status === 401 && state.data) { state.data = null; render(); }
+    throw new ApiError(res.status, payload.error || "No se pudo completar la acción. Revisa tu conexión.");
+  }
+  return payload;
+}
+
+let toastTimer;
+function toast(msg, isError = false) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.className = isError ? "err" : "";
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), 3200);
+}
+
+function formData(form) {
+  const out = {};
+  for (const el of form.elements) {
+    if (!el.name) continue;
+    if (el.type === "checkbox") out[el.name] = el.checked;
+    else if (el.type === "radio") { if (el.checked) out[el.name] = el.value; }
+    else out[el.name] = el.value;
+  }
+  return out;
+}
+
+async function submitting(form, fn) {
+  const btn = form.querySelector('[type="submit"]');
+  const err = form.querySelector(".error");
+  if (err) err.textContent = "";
+  if (btn) btn.disabled = true;
+  try { await fn(); }
+  catch (e) { if (err) err.textContent = e.message; else toast(e.message, true); }
+  finally { if (btn) btn.disabled = false; }
+}
+
+// ---------- Estado ----------
+const TODAY = () => dayNum(todayStr());
+const state = {
+  data: null,
+  needsSetup: false,
+  view: "resumen",
+  personId: null,
+  period: { type: "mes", anchor: TODAY() },
+  cal: { mode: "mio", anchor: TODAY() },
+  payFilter: "",
+  installPrompt: null,
+};
+
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); state.installPrompt = e; });
+
+async function loadData() {
+  state.data = await api("GET", "/api/bootstrap");
+  const d = state.data;
+  d.ctx = makeContext(d.settings, d.overrides);
+  d.byId = new Map(d.team.map((u) => [u.id, u]));
+  d.byId.set(d.me.id, { ...d.byId.get(d.me.id), ...d.me });
+  if (!state.personId || !d.byId.has(state.personId)) {
+    // Un admin que no hace turnos parte viendo al primer integrante de la rotación
+    const first = d.me.role === "admin" && !d.me.in_rotation && d.team.find((u) => u.active && u.in_rotation);
+    state.personId = first ? first.id : d.me.id;
+  }
+}
+
+const isAdmin = () => state.data?.me.role === "admin";
+const person = () => (isAdmin() ? state.data.byId.get(state.personId) : state.data.byId.get(state.data.me.id));
+const paymentsOf = (uid) => state.data.payments.filter((p) => p.user_id === uid);
+
+function balanceToday(u) {
+  const start = u.start_date ? dayNum(u.start_date) : TODAY();
+  const earned = start <= TODAY() ? periodSummary(u, start, TODAY(), state.data.ctx).net : 0;
+  const paid = paymentsOf(u.id).filter((p) => dayNum(p.pay_date) <= TODAY()).reduce((a, p) => a + p.amount, 0);
+  return { earned, paid, pending: earned - paid };
+}
+
+// ---------- Íconos ----------
+const ICON = {
+  resumen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>',
+  calendario: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/></svg>',
+  pagos: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="13" rx="2"/><circle cx="12" cy="12.5" r="2.5"/><path d="M6 10v5M18 10v5"/></svg>',
+  equipo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18.5 20a6.5 6.5 0 0 0-3-5.5"/></svg>',
+  ajustes: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>',
+  prev: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>',
+  next: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>',
+  up: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 15l-6-6-6 6"/></svg>',
+  down: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>',
+  edit: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
+  close: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>',
+};
+
+// ---------- Render raíz ----------
+async function boot() {
+  try {
+    const st = await api("GET", "/api/status");
+    state.needsSetup = st.needsSetup;
+    if (!st.needsSetup) {
+      try { await loadData(); } catch (e) { if (!(e instanceof ApiError && e.status === 401)) throw e; }
+    }
+  } catch (e) {
+    app.innerHTML = `<div class="auth"><div class="auth-card"><h2>No se pudo conectar</h2><p class="muted">${esc(e.message)}</p><button class="btn primary" onclick="location.reload()">Reintentar</button></div></div>`;
+    return;
+  }
+  const h = location.hash.slice(1);
+  if (h) state.view = h;
+  render();
+}
+
+window.addEventListener("hashchange", () => {
+  const h = location.hash.slice(1) || "resumen";
+  if (h !== state.view) { state.view = h; render(); }
+});
+
+function render() {
+  if (!state.data) return state.needsSetup ? renderSetup() : renderLogin();
+  if (state.data.me.must_change_pw) return renderForcedPassword();
+  renderShell();
+}
+
+const BRAND = (sub) => `
+  <div class="brand"><img src="/icons/icon.svg" alt="">
+    <div><div class="brand-name">${esc(state.data?.settings.team_name || "Cuarto Turno")}</div>
+    <div class="brand-sub">${esc(sub)}</div></div></div>`;
+
+// ---------- Ingreso ----------
+function renderLogin() {
+  app.innerHTML = `
+  <div class="auth"><form class="auth-card form" id="login" autocomplete="on">
+    ${BRAND("Calendario de 4to turno y pagos")}
+    <h1>Ingresar</h1>
+    <label class="field"><span>Usuario</span><input type="text" id="login-user" name="username" autocomplete="username" autocapitalize="none" required></label>
+    <label class="field"><span>Contraseña</span><input type="password" id="login-pass" name="password" autocomplete="current-password" required></label>
+    <p class="error" role="alert"></p>
+    <button class="btn primary block" type="submit">Ingresar</button>
+    <p class="muted small">¿Olvidaste tu contraseña? Pídele al administrador que la restablezca.</p>
+  </form></div>`;
+  const f = $("#login");
+  f.addEventListener("submit", (e) => {
+    e.preventDefault();
+    submitting(f, async () => { await api("POST", "/api/login", formData(f)); await loadData(); state.view = "resumen"; location.hash = "resumen"; render(); });
+  });
+  $("#login-user").focus();
+}
+
+function renderSetup() {
+  app.innerHTML = `
+  <div class="auth"><form class="auth-card form" id="setup">
+    ${BRAND("Configuración inicial")}
+    <h1>Crea la cuenta de administrador</h1>
+    <p class="muted small">Esta cuenta administra al equipo, los valores de turno y los pagos. Sólo se pide la primera vez.</p>
+    <label class="field"><span>Nombre del equipo o faena</span><input type="text" id="setup-team" name="team_name" placeholder="Ej: Planta Norte – Operaciones"></label>
+    <label class="field"><span>Tu nombre</span><input type="text" id="setup-name" name="name" required></label>
+    <label class="field"><span>Usuario</span><input type="text" id="setup-user" name="username" autocapitalize="none" required pattern="[a-zA-Z0-9._-]{3,40}"><small>Letras, números, punto o guion. Ej: fchavez</small></label>
+    <label class="field"><span>Contraseña</span><input type="password" id="setup-pass" name="password" autocomplete="new-password" minlength="8" required></label>
+    <label class="check"><input type="checkbox" id="setup-rot" name="in_rotation"> Yo también hago turnos</label>
+    <p class="error" role="alert"></p>
+    <button class="btn primary block" type="submit">Crear y entrar</button>
+  </form></div>`;
+  const f = $("#setup");
+  f.addEventListener("submit", (e) => {
+    e.preventDefault();
+    submitting(f, async () => { await api("POST", "/api/setup", formData(f)); state.needsSetup = false; await loadData(); state.view = "equipo"; location.hash = "equipo"; render(); });
+  });
+}
+
+function renderForcedPassword() {
+  app.innerHTML = `
+  <div class="auth"><form class="auth-card form" id="force-pw">
+    ${BRAND("Hola, " + state.data.me.name)}
+    <h1>Crea tu contraseña</h1>
+    <p class="muted small">Estás usando una contraseña temporal. Elige una nueva para continuar.</p>
+    <label class="field"><span>Contraseña temporal</span><input type="password" id="fp-cur" name="current" autocomplete="current-password" required></label>
+    <label class="field"><span>Nueva contraseña</span><input type="password" id="fp-new" name="next" autocomplete="new-password" minlength="8" required><small>Mínimo 8 caracteres.</small></label>
+    <p class="error" role="alert"></p>
+    <button class="btn primary block" type="submit">Guardar y continuar</button>
+    <button class="btn ghost block" type="button" id="fp-out">Salir</button>
+  </form></div>`;
+  const f = $("#force-pw");
+  f.addEventListener("submit", (e) => {
+    e.preventDefault();
+    submitting(f, async () => { await api("POST", "/api/me/password", formData(f)); await loadData(); toast("Contraseña actualizada"); render(); });
+  });
+  $("#fp-out").onclick = logout;
+}
+
+async function logout() {
+  try { await api("POST", "/api/logout"); } catch { /* igual salimos */ }
+  state.data = null; render();
+}
+
+// ---------- Shell ----------
+function renderShell() {
+  const admin = isAdmin();
+  const tabs = [["resumen", "Resumen"], ["calendario", "Calendario"], ["pagos", "Pagos"]];
+  if (admin) tabs.push(["equipo", "Equipo"]);
+  tabs.push(["ajustes", "Ajustes"]);
+  if (!tabs.some(([k]) => k === state.view)) state.view = "resumen";
+
+  app.innerHTML = `
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand"><img src="/icons/icon.svg" alt=""><div class="brand-name">${esc(state.data.settings.team_name)}</div></div>
+      <div class="who"><span>${esc(state.data.me.name)}${admin ? ' <span class="tag">Admin</span>' : ""}</span>
+      <button class="btn sm" id="logout">Salir</button></div>
+    </header>
+    <nav class="nav" aria-label="Secciones">
+      ${tabs.map(([k, label]) => `<a href="#${k}" ${k === state.view ? 'aria-current="page"' : ""}>${ICON[k]}<span>${label}</span></a>`).join("")}
+    </nav>
+    <main class="content" id="view"></main>
+  </div>`;
+  $("#logout").onclick = logout;
+  const view = $("#view");
+  ({ resumen: viewResumen, calendario: viewCalendario, pagos: viewPagos, equipo: viewEquipo, ajustes: viewAjustes })[state.view](view);
+}
+
+function personPicker(id) {
+  if (!isAdmin()) return "";
+  const opts = state.data.team.filter((u) => u.active || u.id === state.personId)
+    .map((u) => `<option value="${u.id}" ${u.id === state.personId ? "selected" : ""}>${esc(u.name)}${u.id === state.data.me.id ? " (yo)" : ""}</option>`).join("");
+  return `<label class="field" style="max-width:260px"><span>Ver a</span><select id="${id}">${opts}</select></label>`;
+}
+
+function bindPersonPicker(root, id) {
+  const sel = $("#" + id, root);
+  if (sel) sel.onchange = () => { state.personId = Number(sel.value); renderShell(); };
+}
+
+function periodBar() {
+  const { type, anchor } = state.period;
+  const [from, to] = periodRange(type, anchor);
+  return `
+  <div class="period-bar">
+    <div class="seg" role="group" aria-label="Período">
+      ${PERIODS.map(([k, l]) => `<button type="button" data-ptype="${k}" aria-pressed="${k === type}">${l}</button>`).join("")}
+    </div>
+    <div class="period-nav">
+      <button class="btn icon" data-pnav="-1" aria-label="Período anterior">${ICON.prev}</button>
+      <span class="label">${esc(periodLabel(type, from, to))}</span>
+      <button class="btn icon" data-pnav="1" aria-label="Período siguiente">${ICON.next}</button>
+      <button class="btn sm ghost" data-pnav="0">Hoy</button>
+    </div>
+  </div>`;
+}
+
+function bindPeriodBar(root) {
+  $$("[data-ptype]", root).forEach((b) => (b.onclick = () => { state.period.type = b.dataset.ptype; renderShell(); }));
+  $$("[data-pnav]", root).forEach((b) => (b.onclick = () => {
+    const d = Number(b.dataset.pnav);
+    state.period.anchor = d === 0 ? TODAY() : shiftPeriod(state.period.type, state.period.anchor, d);
+    renderShell();
+  }));
+}
+
+const payTypeLabel = (u) => u.pay_type === "contrato" ? `Contrato (${u.contract_kind === "indefinido" ? "indefinido" : "plazo fijo"})` : "Boleta de honorarios";
+
+// ---------- Resumen ----------
+function viewResumen(root) {
+  const u = person();
+  const ctx = state.data.ctx;
+  const [from, to] = periodRange(state.period.type, state.period.anchor);
+  const s = periodSummary(u, from, to, ctx);
+  const paidInPeriod = paymentsOf(u.id).filter((p) => { const n = dayNum(p.pay_date); return n >= from && n <= to; }).reduce((a, p) => a + p.amount, 0);
+  const bal = balanceToday(u);
+  const isMe = u.id === state.data.me.id;
+  const noRates = !u.rate_day && !u.rate_night;
+
+  const dedLines = u.pay_type === "contrato"
+    ? [["AFP " + esc(u.afp_name) + ` (${u.afp_pct}%)`, s.deductions.afp], [`Salud (${u.health_pct}%)`, s.deductions.salud],
+       ["Seguro de cesantía (0,6%)", s.deductions.cesantia], ["Impuesto único", s.deductions.impuesto]]
+    : [[`Retención honorarios (${state.data.settings.retencion_pct}%)`, s.deductions.retencion]];
+
+  const t0 = TODAY();
+  const upcoming = Array.from({ length: 14 }, (_, i) => t0 + i).map((n) => {
+    const { shift, override } = shiftOf(u, n, ctx);
+    return `<div class="u ${n === t0 ? "today" : ""}"><span>${n === t0 ? "Hoy" : esc(dowShort(weekday(n)))}</span><b>${esc(fmtDay(n))}</b>
+      <span class="chip ${shift || "none"}" title="${shift ? SHIFT_LABEL[shift] : "Sin turno"}${override ? " (cambio)" : ""}">${shift || "·"}</span>${isHoliday(n, ctx) ? '<span class="tag warn">Feriado</span>' : ""}</div>`;
+  }).join("");
+
+  root.innerHTML = `
+    <div class="page-head">
+      <div><h1>${isMe ? "Mi resumen" : esc(u.name)}</h1><p>${esc(payTypeLabel(u))} · Turno día ${clp(u.rate_day)} · noche ${clp(u.rate_night)}</p></div>
+      ${personPicker("res-person")}
+    </div>
+    ${noRates ? `<div class="notice warn">${isAdmin() ? "Esta persona aún no tiene valor de turno. Asígnalo en Equipo." : "Aún no tienes valor de turno asignado. Pídeselo al administrador."}</div>` : ""}
+    ${periodBar()}
+    <div class="stats">
+      <div class="stat"><span class="label">Bruto del período</span><span class="value">${clp(s.gross)}</span><span class="hint">${s.countD} día · ${s.countN} noche${s.countHoliday ? ` · ${s.countHoliday} feriado` : ""}</span></div>
+      <div class="stat primary"><span class="label">Líquido estimado</span><span class="value">${clp(s.net)}</span><span class="hint">${u.pay_type === "contrato" ? "Después de cotizaciones e impuesto" : "Después de la retención"}</span></div>
+      <div class="stat"><span class="label">Pagado en el período</span><span class="value">${clp(paidInPeriod)}</span><span class="hint">${esc(periodLabel(state.period.type, from, to))}</span></div>
+      <div class="stat ${bal.pending > 0 ? "owed" : "settled"}"><span class="label">${bal.pending >= 0 ? "Por pagar a hoy" : "Pagado de más"}</span><span class="value">${clp(Math.abs(bal.pending))}</span><span class="hint">Ganado ${clp(bal.earned)} · pagado ${clp(bal.paid)}</span></div>
+    </div>
+    <section class="panel">
+      <div class="panel-head"><h2>Detalle del período</h2>${isAdmin() ? `<button class="btn sm primary" id="res-pay">Registrar pago</button>` : ""}</div>
+      <div class="lines">
+        <div><span>Turnos de día × ${s.countD}</span><span>${clp(s.days.filter((d) => d.shift === "D").reduce((a, d) => a + d.amount, 0))}</span></div>
+        <div><span>Turnos de noche × ${s.countN}</span><span>${clp(s.days.filter((d) => d.shift === "N").reduce((a, d) => a + d.amount, 0))}</span></div>
+        ${s.countHoliday ? `<div class="muted small"><span>Incluye recargo de ${state.data.settings.holiday_pct}% en ${s.countHoliday} feriado(s)</span><span></span></div>` : ""}
+        <div class="total"><span>Bruto</span><span>${clp(s.gross)}</span></div>
+        ${dedLines.map(([l, v]) => `<div><span>${l}</span><span class="${v ? "neg" : "muted"}">${v ? "−" : ""}${clp(v)}</span></div>`).join("")}
+        <div class="total"><span>Líquido estimado</span><span>${clp(s.net)}</span></div>
+      </div>
+      <p class="muted small">${u.pay_type === "contrato"
+        ? "Las cotizaciones y el impuesto único se calculan sobre el mes completo y se prorratean al período. Es una estimación: la liquidación oficial puede variar por topes, bonos o descuentos."
+        : "La boleta de honorarios retiene el " + esc(state.data.settings.retencion_pct) + "% del bruto, que se recupera en la Operación Renta según tu situación."}</p>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><h2>Próximos 14 días</h2>
+        <div class="legend"><span><i class="chip D">D</i>Día</span><span><i class="chip N">N</i>Noche</span><span><i class="chip L">L</i>Libre</span></div></div>
+      <div class="upcoming">${upcoming}</div>
+    </section>
+    ${isAdmin() ? teamTable(from, to) : ""}`;
+
+  bindPersonPicker(root, "res-person");
+  bindPeriodBar(root);
+  const pb = $("#res-pay", root);
+  if (pb) pb.onclick = () => openPaymentDialog(u.id, Math.max(0, bal.pending));
+  $$("[data-pay-user]", root).forEach((b) => (b.onclick = () => {
+    const uu = state.data.byId.get(Number(b.dataset.payUser));
+    openPaymentDialog(uu.id, Math.max(0, balanceToday(uu).pending));
+  }));
+  $$("[data-see-user]", root).forEach((b) => (b.onclick = () => { state.personId = Number(b.dataset.seeUser); renderShell(); window.scrollTo(0, 0); }));
+}
+
+function teamTable(from, to) {
+  const ctx = state.data.ctx;
+  const rows = state.data.team.filter((u) => u.active).map((u) => {
+    const s = periodSummary(u, from, to, ctx);
+    const bal = balanceToday(u);
+    return { u, s, bal };
+  });
+  const tot = rows.reduce((a, r) => ({ g: a.g + r.s.gross, n: a.n + r.s.net, p: a.p + r.bal.pending }), { g: 0, n: 0, p: 0 });
+  return `
+  <section class="panel">
+    <div class="panel-head"><h2>Todo el equipo</h2><span class="muted small">${esc(periodLabel(state.period.type, from, to))}</span></div>
+    <div class="scroll-x"><table>
+      <thead><tr><th>Persona</th><th class="num">Día</th><th class="num">Noche</th><th class="num">Bruto</th><th class="num">Líquido</th><th class="num">Por pagar hoy</th><th></th></tr></thead>
+      <tbody>${rows.map(({ u, s, bal }) => `<tr>
+        <td><button class="btn ghost sm" data-see-user="${u.id}">${esc(u.name)}</button> <span class="tag ${u.pay_type === "contrato" ? "" : "warn"}">${u.pay_type === "contrato" ? "Contrato" : "Honorarios"}</span></td>
+        <td class="num">${s.countD}</td><td class="num">${s.countN}</td>
+        <td class="num">${clp(s.gross)}</td><td class="num">${clp(s.net)}</td>
+        <td class="num" style="color:${bal.pending > 0 ? "var(--warn)" : "var(--good)"}">${clp(bal.pending)}</td>
+        <td><button class="btn sm" data-pay-user="${u.id}">Pagar</button></td></tr>`).join("")}</tbody>
+      <tfoot><tr><td>Total</td><td></td><td></td><td class="num">${clp(tot.g)}</td><td class="num">${clp(tot.n)}</td><td class="num">${clp(tot.p)}</td><td></td></tr></tfoot>
+    </table></div>
+  </section>`;
+}
+
+// ---------- Calendario ----------
+function viewCalendario(root) {
+  const ctx = state.data.ctx;
+  const a = dayStr(state.cal.anchor);
+  const y = Number(a.slice(0, 4)), m = Number(a.slice(5, 7));
+  const first = dayNum(`${a.slice(0, 7)}-01`);
+  const last = first + daysInMonth(y, m) - 1;
+  const t0 = TODAY();
+  const mode = state.cal.mode;
+
+  let body;
+  if (mode === "mio") {
+    const u = person();
+    const cells = [];
+    for (let i = 0; i < weekday(first); i++) cells.push('<div class="cell blank"></div>');
+    for (let n = first; n <= last; n++) {
+      const { shift, override } = shiftOf(u, n, ctx);
+      const hol = isHoliday(n, ctx);
+      cells.push(`<div class="cell ${shift || ""} ${n === t0 ? "today" : ""} ${hol ? "hol" : ""}" title="${esc(fmtDay(n, { dow: true }))}${hol ? " · feriado" : ""}${override?.note ? " · " + esc(override.note) : ""}">
+        <span class="num">${Number(dayStr(n).slice(8))}</span><span class="sh">${shift ? SHIFT_LABEL[shift] : ""}</span>${override ? '<span class="ov" aria-label="Cambio de turno"></span>' : ""}</div>`);
+    }
+    const g = grossByDay(u, first, last, ctx);
+    body = `
+      <section class="panel">
+        <div class="panel-head"><h2>${esc(u.id === state.data.me.id ? "Mi calendario" : u.name)}</h2>
+          <span class="muted small">${g.countD} día · ${g.countN} noche · bruto ${clp(g.gross)}</span></div>
+        <div class="month">${[0, 1, 2, 3, 4, 5, 6].map((i) => `<div class="dow">${dowShort(i)}</div>`).join("")}${cells.join("")}</div>
+        <div class="legend"><span><i class="chip D">D</i>Día</span><span><i class="chip N">N</i>Noche</span><span><i class="chip L">L</i>Libre</span><span><i class="chip none" style="color:var(--danger)">12</i>Feriado</span><span><i class="ov" style="position:static;display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--warn)"></i>Cambio de turno</span></div>
+      </section>`;
+  } else {
+    body = teamCalendar(first, last);
+  }
+
+  root.innerHTML = `
+    <div class="page-head">
+      <div><h1>Calendario</h1><p>Patrón ${esc(state.data.settings.pattern)} · turnos de ${esc(state.data.settings.shift_hours)} h</p></div>
+      ${mode === "mio" ? personPicker("cal-person") : ""}
+    </div>
+    <div class="period-bar">
+      <div class="seg" role="group" aria-label="Vista">
+        <button type="button" data-cmode="mio" aria-pressed="${mode === "mio"}">${isAdmin() ? "Por persona" : "Mi calendario"}</button>
+        <button type="button" data-cmode="equipo" aria-pressed="${mode === "equipo"}">Equipo</button>
+      </div>
+      <div class="period-nav">
+        <button class="btn icon" data-cnav="-1" aria-label="Mes anterior">${ICON.prev}</button>
+        <span class="label">${esc(monthName(m))} ${y}</span>
+        <button class="btn icon" data-cnav="1" aria-label="Mes siguiente">${ICON.next}</button>
+        <button class="btn sm ghost" data-cnav="0">Hoy</button>
+      </div>
+    </div>
+    ${body}`;
+
+  bindPersonPicker(root, "cal-person");
+  $$("[data-cmode]", root).forEach((b) => (b.onclick = () => { state.cal.mode = b.dataset.cmode; renderShell(); }));
+  $$("[data-cnav]", root).forEach((b) => (b.onclick = () => {
+    const d = Number(b.dataset.cnav);
+    state.cal.anchor = d === 0 ? TODAY() : d > 0 ? last + 1 : first - 1;
+    renderShell();
+  }));
+  if (isAdmin()) $$("[data-ov]", root).forEach((b) => (b.onclick = () => {
+    const [uid, n] = b.dataset.ov.split("|").map(Number);
+    openOverrideDialog(uid, n);
+  }));
+}
+
+function teamCalendar(first, last) {
+  const ctx = state.data.ctx;
+  const t0 = TODAY();
+  const admin = isAdmin();
+  const people = state.data.team.filter((u) => u.active && (u.in_rotation || state.data.overrides.some((o) => o.user_id === u.id && dayNum(o.day) >= first && dayNum(o.day) <= last)));
+  if (!people.length) return `<section class="panel"><p class="empty">No hay personas en la rotación. ${admin ? "Agrégalas en Equipo." : ""}</p></section>`;
+  const days = [];
+  for (let n = first; n <= last; n++) days.push(n);
+  const cover = days.map((n) => {
+    let d = 0, nn = 0;
+    for (const u of people) { const s = shiftOf(u, n, ctx).shift; if (s === "D") d++; else if (s === "N") nn++; }
+    return { d, n: nn };
+  });
+  const needD = ctx.pattern.includes("D"), needN = ctx.pattern.includes("N");
+  const stats = people.map((u) => ({ u, g: grossByDay(u, first, last, ctx) }));
+
+  return `
+  <section class="panel">
+    <div class="panel-head"><h2>Turnos del equipo</h2>${admin ? '<span class="muted small">Toca una celda para registrar un cambio de turno</span>' : ""}</div>
+    <div class="scroll-x"><table class="team-grid ${admin ? "editable" : ""}">
+      <thead><tr><th class="name">Persona</th>${days.map((n) => `<th class="${isHoliday(n, ctx) ? "hol" : ""} ${n === t0 ? "today" : ""}">${esc(dowShort(weekday(n)).slice(0, 2))}<br>${Number(dayStr(n).slice(8))}</th>`).join("")}</tr></thead>
+      <tbody>${people.map((u) => `<tr><td class="name" title="${esc(u.name)}">${esc(u.name)}</td>${days.map((n) => {
+        const { shift, override } = shiftOf(u, n, ctx);
+        return `<td><button type="button" class="${shift || "none"} ${override ? "ov" : ""}" ${admin ? `data-ov="${u.id}|${n}"` : "tabindex='-1'"} aria-label="${esc(u.name)} ${esc(fmtDay(n))}: ${shift ? SHIFT_LABEL[shift] : "sin turno"}">${shift || "·"}</button></td>`;
+      }).join("")}</tr>`).join("")}</tbody>
+      <tfoot>
+        ${needD ? `<tr><td class="name">En turno día</td>${cover.map((c) => `<td class="${c.d === 0 ? "gap" : ""}">${c.d}</td>`).join("")}</tr>` : ""}
+        ${needN ? `<tr><td class="name">En turno noche</td>${cover.map((c) => `<td class="${c.n === 0 ? "gap" : ""}">${c.n}</td>`).join("")}</tr>` : ""}
+      </tfoot>
+    </table></div>
+    ${cover.some((c) => (needD && c.d === 0) || (needN && c.n === 0)) ? `<div class="notice warn">Hay días sin cobertura (marcados en rojo). ${people.length < ctx.pattern.length / 2 ? "Con este patrón se necesitan más personas para cubrir todos los días." : "Revisa los cambios de turno."}</div>` : ""}
+  </section>
+  <section class="panel">
+    <div class="panel-head"><h2>Reparto del mes</h2><span class="muted small">Todos siguen el mismo patrón, desfasado en partes iguales</span></div>
+    <div class="scroll-x"><table>
+      <thead><tr><th>Persona</th><th class="num">Días</th><th class="num">Noches</th><th class="num">Feriados</th><th class="num">Total turnos</th></tr></thead>
+      <tbody>${stats.map(({ u, g }) => `<tr><td>${esc(u.name)}</td><td class="num">${g.countD}</td><td class="num">${g.countN}</td><td class="num">${g.countHoliday}</td><td class="num"><b>${g.countD + g.countN}</b></td></tr>`).join("")}</tbody>
+    </table></div>
+  </section>`;
+}
+
+// ---------- Pagos ----------
+function viewPagos(root) {
+  const admin = isAdmin();
+  const filter = admin ? state.payFilter : String(state.data.me.id);
+  const list = state.data.payments.filter((p) => !filter || p.user_id === Number(filter));
+  const total = list.reduce((a, p) => a + p.amount, 0);
+  const subject = filter ? state.data.byId.get(Number(filter)) : null;
+  const bal = subject ? balanceToday(subject) : null;
+  const all = admin && !filter ? state.data.team.filter((u) => u.active).reduce((a, u) => a + balanceToday(u).pending, 0) : null;
+
+  root.innerHTML = `
+    <div class="page-head">
+      <div><h1>Pagos</h1><p>${admin ? "Registro de pagos realizados al equipo" : "Pagos que has recibido"}</p></div>
+      ${admin ? `<div class="row"><label class="field" style="min-width:200px"><span>Filtrar</span><select id="pay-filter"><option value="">Todo el equipo</option>
+        ${state.data.team.map((u) => `<option value="${u.id}" ${String(u.id) === filter ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select></label>
+        <button class="btn primary" id="pay-new" style="align-self:end">Registrar pago</button></div>` : ""}
+    </div>
+    <div class="stats">
+      <div class="stat"><span class="label">Total pagado</span><span class="value">${clp(total)}</span><span class="hint">${list.length} pago(s)</span></div>
+      ${bal ? `<div class="stat"><span class="label">Ganado a hoy (líquido)</span><span class="value">${clp(bal.earned)}</span><span class="hint">Desde ${esc(fmtDay(dayNum(subject.start_date || todayStr()), { year: true }))}</span></div>
+      <div class="stat ${bal.pending > 0 ? "owed" : "settled"}"><span class="label">${bal.pending >= 0 ? "Por pagar" : "Pagado de más"}</span><span class="value">${clp(Math.abs(bal.pending))}</span></div>` : ""}
+      ${all !== null ? `<div class="stat owed"><span class="label">Por pagar al equipo</span><span class="value">${clp(all)}</span><span class="hint">Líquido ganado menos pagado, a hoy</span></div>` : ""}
+    </div>
+    <section class="panel">
+      ${list.length ? `<div class="scroll-x"><table>
+        <thead><tr><th>Fecha</th>${admin ? "<th>Persona</th>" : ""}<th>Nota</th><th class="num">Monto</th>${admin ? "<th></th>" : ""}</tr></thead>
+        <tbody>${list.map((p) => `<tr><td>${esc(fmtDay(dayNum(p.pay_date), { year: true }))}</td>${admin ? `<td>${esc(state.data.byId.get(p.user_id)?.name || "—")}</td>` : ""}
+          <td style="white-space:normal">${esc(p.note) || '<span class="muted">—</span>'}</td><td class="num">${clp(p.amount)}</td>
+          ${admin ? `<td><button class="btn sm ghost danger" data-del-pay="${p.id}">Eliminar</button></td>` : ""}</tr>`).join("")}</tbody>
+      </table></div>` : `<p class="empty">${admin ? "Aún no hay pagos registrados. Usa «Registrar pago» cuando le pagues a alguien." : "Todavía no hay pagos registrados a tu nombre."}</p>`}
+    </section>`;
+
+  if (admin) {
+    $("#pay-filter", root).onchange = (e) => { state.payFilter = e.target.value; renderShell(); };
+    $("#pay-new", root).onclick = () => {
+      const uid = filter ? Number(filter) : state.data.team.find((u) => u.active)?.id;
+      const uu = state.data.byId.get(uid);
+      openPaymentDialog(uid, uu ? Math.max(0, balanceToday(uu).pending) : 0);
+    };
+    $$("[data-del-pay]", root).forEach((b) => (b.onclick = () => {
+      const p = state.data.payments.find((x) => x.id === Number(b.dataset.delPay));
+      confirmDialog("Eliminar pago", `Se eliminará el pago de ${clp(p.amount)} a ${state.data.byId.get(p.user_id)?.name || "—"} del ${fmtDay(dayNum(p.pay_date), { year: true })}. No se puede deshacer.`, "Eliminar", async () => {
+        await api("DELETE", `/api/payments/${p.id}`); await loadData(); renderShell(); toast("Pago eliminado");
+      });
+    }));
+  }
+}
+
+// ---------- Equipo (admin) ----------
+function viewEquipo(root) {
+  const ctx = state.data.ctx;
+  const team = state.data.team;
+  const rot = team.filter((u) => u.active && u.in_rotation);
+  const L = ctx.pattern.length;
+
+  // Cobertura en un ciclo completo
+  let minD = Infinity, maxD = 0, minN = Infinity, maxN = 0;
+  const probe = rot.map((u) => ({ ...u, start_date: null }));
+  for (let i = 0; i < L; i++) {
+    const n = ctx.cycleStart + i;
+    let d = 0, nn = 0;
+    for (const u of probe) { const s = plannedShift(u, n, ctx); if (s === "D") d++; else if (s === "N") nn++; }
+    minD = Math.min(minD, d); maxD = Math.max(maxD, d); minN = Math.min(minN, nn); maxN = Math.max(maxN, nn);
+  }
+  const range = (a, b) => (a === b ? `${a}` : `${a} a ${b}`);
+  const needD = ctx.pattern.includes("D"), needN = ctx.pattern.includes("N");
+  const gaps = rot.length && ((needD && minD === 0) || (needN && minN === 0));
+
+  root.innerHTML = `
+    <div class="page-head">
+      <div><h1>Equipo</h1><p>${rot.length} persona(s) en la rotación · ${team.length} cuenta(s) en total</p></div>
+      <button class="btn primary" id="add-member">Agregar integrante</button>
+    </div>
+    <section class="panel">
+      <div class="panel-head"><h2>Reparto automático</h2><a class="btn sm" href="#ajustes">Cambiar patrón</a></div>
+      <div class="cycle" aria-label="Patrón del ciclo">${[...ctx.pattern].map((c) => `<span class="chip ${c}">${c}</span>`).join("")}</div>
+      <p class="small muted">Ciclo de ${L} días. Cada integrante sigue el mismo patrón y parte desfasado en partes iguales del ciclo (cada ~${rot.length ? (L / rot.length).toFixed(1).replace(".0", "") : "–"} días), así todos hacen la misma cantidad de días, noches y libres. El orden de la lista define quién parte primero.</p>
+      ${rot.length ? `<div class="notice ${gaps ? "warn" : "good"}">${gaps ? "Con " + rot.length + " persona(s) quedan días sin cobertura. " : "Cobertura completa. "}En cada día hay ${needD ? range(minD, maxD) + " persona(s) de día" : ""}${needD && needN ? " y " : ""}${needN ? range(minN, maxN) + " de noche" : ""}.</div>` : '<div class="notice">Agrega integrantes y márcalos como «Hace turnos» para generar el calendario.</div>'}
+    </section>
+    <section class="panel">
+      <h2>Integrantes</h2>
+      ${team.length ? `<div class="members">${team.map((u, i) => `
+        <div class="member ${u.active ? "" : "inactive"}">
+          <span class="pos">${u.active && u.in_rotation ? rot.indexOf(u) + 1 : "–"}</span>
+          <div class="info"><b>${esc(u.name)} ${u.role === "admin" ? '<span class="tag">Admin</span>' : ""} ${!u.active ? '<span class="tag warn">Inactivo</span>' : ""} ${u.active && !u.in_rotation ? '<span class="tag warn">Sin turnos</span>' : ""}</b>
+            <span>@${esc(u.username)} · ${u.pay_type === "contrato" ? "Contrato" : "Honorarios"} · día ${clp(u.rate_day)} / noche ${clp(u.rate_night)}${u.offset !== null && u.offset !== undefined ? ` · desfase ${u.offset}` : ""}</span></div>
+          <div class="acts">
+            <button class="btn icon ghost" data-move="${i}|-1" ${i === 0 ? "disabled" : ""} aria-label="Subir">${ICON.up}</button>
+            <button class="btn icon ghost" data-move="${i}|1" ${i === team.length - 1 ? "disabled" : ""} aria-label="Bajar">${ICON.down}</button>
+            <button class="btn icon" data-edit="${u.id}" aria-label="Editar ${esc(u.name)}">${ICON.edit}</button>
+          </div>
+        </div>`).join("")}</div>` : '<p class="empty">Aún no hay integrantes.</p>'}
+    </section>`;
+
+  $("#add-member", root).onclick = () => openMemberDialog(null);
+  $$("[data-edit]", root).forEach((b) => (b.onclick = () => openMemberDialog(state.data.byId.get(Number(b.dataset.edit)))));
+  $$("[data-move]", root).forEach((b) => (b.onclick = async () => {
+    const [i, d] = b.dataset.move.split("|").map(Number);
+    const ids = team.map((u) => u.id);
+    [ids[i], ids[i + d]] = [ids[i + d], ids[i]];
+    try { await api("POST", "/api/users/order", { ids }); await loadData(); renderShell(); }
+    catch (e) { toast(e.message, true); }
+  }));
+}
+
+function payFieldsHTML(u, prefix) {
+  const afpKnown = AFPS.some(([n]) => n === u.afp_name);
+  return `
+    <div class="field"><span>Forma de pago</span>
+      <div class="choice">
+        <label><input type="radio" name="pay_type" value="honorarios" ${u.pay_type !== "contrato" ? "checked" : ""}><b>Honorarios</b><span>Boleta; retención ${esc(state.data.settings.retencion_pct)}%</span></label>
+        <label><input type="radio" name="pay_type" value="contrato" ${u.pay_type === "contrato" ? "checked" : ""}><b>Contrato</b><span>AFP, salud, cesantía e impuesto</span></label>
+      </div></div>
+    <div class="form-grid" data-contract ${u.pay_type === "contrato" ? "" : "hidden"}>
+      <label class="field"><span>AFP</span><select id="${prefix}-afp" data-afp>
+        ${AFPS.map(([n, c]) => `<option value="${n}" data-pct="${(10 + c).toFixed(2)}" ${n === u.afp_name ? "selected" : ""}>${n} (${(10 + c).toFixed(2).replace(".", ",")}%)</option>`).join("")}
+        <option value="Otra" ${!afpKnown ? "selected" : ""}>Otra</option></select></label>
+      <label class="field"><span>% AFP total</span><input type="number" id="${prefix}-afppct" name="afp_pct" step="0.01" min="0" max="40" value="${u.afp_pct ?? 10.58}"><small>10% + comisión</small></label>
+      <label class="field"><span>% Salud</span><input type="number" id="${prefix}-health" name="health_pct" step="0.01" min="0" max="40" value="${u.health_pct ?? 7}"><small>Fonasa 7% o tu plan Isapre</small></label>
+      <label class="field"><span>Tipo de contrato</span><select id="${prefix}-kind" name="contract_kind">
+        <option value="indefinido" ${u.contract_kind !== "plazo_fijo" ? "selected" : ""}>Indefinido (cesantía 0,6%)</option>
+        <option value="plazo_fijo" ${u.contract_kind === "plazo_fijo" ? "selected" : ""}>Plazo fijo / obra (sin descuento)</option></select></label>
+      <input type="hidden" name="afp_name" value="${esc(u.afp_name || "Modelo")}">
+    </div>`;
+}
+
+function bindPayFields(form) {
+  const box = $("[data-contract]", form);
+  $$('input[name="pay_type"]', form).forEach((r) => (r.onchange = () => { box.hidden = formData(form).pay_type !== "contrato"; }));
+  const afp = $("[data-afp]", form);
+  afp.onchange = () => {
+    const o = afp.selectedOptions[0];
+    form.elements.afp_name.value = afp.value;
+    if (o.dataset.pct) form.elements.afp_pct.value = o.dataset.pct;
+  };
+}
+
+function openMemberDialog(u) {
+  const isNew = !u;
+  const d = u || { name: "", username: "", role: "worker", in_rotation: 1, active: 1, start_date: todayStr(), rate_day: "", rate_night: "", pay_type: "honorarios", afp_name: "Modelo", afp_pct: 10.58, health_pct: 7, contract_kind: "indefinido" };
+  const self = u && u.id === state.data.me.id;
+  const dlg = openDialog(isNew ? "Agregar integrante" : "Editar integrante", `
+    <form class="form" id="member-form">
+      <div class="form-grid">
+        <label class="field"><span>Nombre</span><input type="text" id="mf-name" name="name" value="${esc(d.name)}" required></label>
+        <label class="field"><span>Usuario para ingresar</span><input type="text" id="mf-user" name="username" value="${esc(d.username)}" ${isNew ? "required" : "disabled"} autocapitalize="none" pattern="[a-zA-Z0-9._-]{3,40}"></label>
+        <label class="field"><span>${isNew ? "Contraseña temporal" : "Nueva contraseña temporal"}</span><input type="text" id="mf-pass" name="password" ${isNew ? "required" : ""} minlength="8" autocomplete="off" placeholder="${isNew ? "" : "Dejar vacío para no cambiar"}"><small>La persona deberá cambiarla al entrar.</small></label>
+        <label class="field"><span>Fecha de ingreso</span><input type="date" id="mf-start" name="start_date" value="${esc(d.start_date || todayStr())}"><small>Desde aquí se generan sus turnos y su saldo.</small></label>
+        <label class="field"><span>Valor turno día (bruto)</span><input type="number" id="mf-rd" name="rate_day" min="0" step="1" value="${esc(d.rate_day)}" placeholder="Ej: 60000"></label>
+        <label class="field"><span>Valor turno noche (bruto)</span><input type="number" id="mf-rn" name="rate_night" min="0" step="1" value="${esc(d.rate_night)}" placeholder="Ej: 70000"></label>
+        <label class="field"><span>Rol</span><select id="mf-role" name="role" ${self ? "disabled" : ""}><option value="worker">Integrante</option><option value="admin" ${d.role === "admin" ? "selected" : ""}>Administrador</option></select></label>
+      </div>
+      <div class="row">
+        <label class="check"><input type="checkbox" id="mf-rot" name="in_rotation" ${d.in_rotation ? "checked" : ""}> Hace turnos</label>
+        ${isNew ? "" : `<label class="check"><input type="checkbox" id="mf-active" name="active" ${d.active ? "checked" : ""} ${self ? "disabled" : ""}> Cuenta activa</label>`}
+      </div>
+      ${payFieldsHTML(d, "mf")}
+      <p class="error" role="alert"></p>
+      <div class="dlg-foot">
+        ${!isNew && !self ? '<button type="button" class="btn ghost danger left" id="mf-del">Eliminar</button>' : ""}
+        <button type="button" class="btn" data-close>Cancelar</button>
+        <button type="submit" class="btn primary">${isNew ? "Agregar" : "Guardar"}</button>
+      </div>
+    </form>`);
+  const f = $("#member-form", dlg);
+  bindPayFields(f);
+  f.addEventListener("submit", (e) => {
+    e.preventDefault();
+    submitting(f, async () => {
+      const data = formData(f);
+      if (self) { data.role = "admin"; data.active = true; }
+      if (isNew) await api("POST", "/api/users", data);
+      else await api("PUT", `/api/users/${u.id}`, data);
+      await loadData(); dlg.close(); renderShell();
+      toast(isNew ? `${data.name} fue agregado. Comparte su usuario y contraseña temporal.` : "Cambios guardados");
+    });
+  });
+  const del = $("#mf-del", dlg);
+  if (del) del.onclick = () => {
+    dlg.close();
+    confirmDialog("Eliminar integrante", `Se eliminará a ${u.name} junto con sus pagos registrados y cambios de turno. No se puede deshacer. Si sólo dejó de trabajar, mejor desmarca «Cuenta activa».`, "Eliminar", async () => {
+      await api("DELETE", `/api/users/${u.id}`); await loadData(); renderShell(); toast("Integrante eliminado");
+    });
+  };
+}
+
+// ---------- Diálogos ----------
+function openDialog(title, html) {
+  const dlg = document.createElement("dialog");
+  dlg.innerHTML = `<div class="dlg"><div class="dlg-head"><h2>${esc(title)}</h2><button class="btn icon ghost" data-close aria-label="Cerrar">${ICON.close}</button></div>${html}</div>`;
+  document.body.appendChild(dlg);
+  dlg.addEventListener("close", () => dlg.remove());
+  dlg.addEventListener("click", (e) => { if (e.target === dlg || e.target.closest("[data-close]")) dlg.close(); });
+  dlg.showModal();
+  return dlg;
+}
+
+function confirmDialog(title, text, okLabel, onOk) {
+  const dlg = openDialog(title, `<p>${esc(text)}</p><p class="error" role="alert"></p>
+    <div class="dlg-foot"><button class="btn" data-close>Cancelar</button><button class="btn primary" id="cf-ok">${esc(okLabel)}</button></div>`);
+  $("#cf-ok", dlg).onclick = async (e) => {
+    e.target.disabled = true;
+    try { await onOk(); dlg.close(); } catch (err) { $(".error", dlg).textContent = err.message; e.target.disabled = false; }
+  };
+}
+
+function openPaymentDialog(userId, suggested) {
+  const dlg = openDialog("Registrar pago", `
+    <form class="form" id="pay-form">
+      <label class="field"><span>Persona</span><select id="pf-user" name="user_id">
+        ${state.data.team.map((u) => `<option value="${u.id}" ${u.id === userId ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select></label>
+      <div class="form-grid">
+        <label class="field"><span>Fecha del pago</span><input type="date" id="pf-date" name="pay_date" value="${todayStr()}" required></label>
+        <label class="field"><span>Monto pagado (líquido)</span><input type="number" id="pf-amount" name="amount" min="1" step="1" value="${suggested > 0 ? Math.round(suggested) : ""}" required></label>
+      </div>
+      <p class="small muted" id="pf-hint"></p>
+      <label class="field"><span>Nota (opcional)</span><input type="text" id="pf-note" name="note" maxlength="200" placeholder="Ej: Transferencia quincena 1 diciembre"></label>
+      <p class="error" role="alert"></p>
+      <div class="dlg-foot"><button type="button" class="btn" data-close>Cancelar</button><button type="submit" class="btn primary">Registrar</button></div>
+    </form>`);
+  const f = $("#pay-form", dlg);
+  const hint = () => {
+    const u = state.data.byId.get(Number(f.elements.user_id.value));
+    const b = balanceToday(u);
+    $("#pf-hint", dlg).textContent = `Saldo por pagar a hoy: ${clp(b.pending)} (ganado ${clp(b.earned)} − pagado ${clp(b.paid)}).`;
+    return b;
+  };
+  hint();
+  f.elements.user_id.onchange = () => { const b = hint(); f.elements.amount.value = b.pending > 0 ? Math.round(b.pending) : ""; };
+  f.addEventListener("submit", (e) => {
+    e.preventDefault();
+    submitting(f, async () => { await api("POST", "/api/payments", formData(f)); await loadData(); dlg.close(); renderShell(); toast("Pago registrado"); });
+  });
+}
+
+function openOverrideDialog(userId, n) {
+  const ctx = state.data.ctx;
+  const u = state.data.byId.get(userId);
+  const planned = plannedShift(u, n, ctx);
+  const cur = shiftOf(u, n, ctx);
+  const dlg = openDialog("Cambio de turno", `
+    <form class="form" id="ov-form">
+      <p><b>${esc(u.name)}</b> · ${esc(fmtDay(n, { dow: true }))} ${dayStr(n).slice(0, 4)}<br><span class="muted small">Según el patrón le toca: ${planned ? SHIFT_LABEL[planned] : "sin turno"}</span></p>
+      <div class="seg" role="radiogroup">
+        ${[["", "Según patrón"], ["D", "Día"], ["N", "Noche"], ["L", "Libre"]].map(([v, l]) =>
+          `<button type="button" data-shift="${v}" aria-pressed="${(cur.override ? cur.override.shift : "") === v}">${l}</button>`).join("")}
+      </div>
+      <label class="field"><span>Motivo (opcional)</span><input type="text" id="ov-note" name="note" maxlength="120" value="${esc(cur.override?.note || "")}" placeholder="Ej: Cambio con Juan, licencia, reemplazo"></label>
+      <p class="error" role="alert"></p>
+      <div class="dlg-foot"><button type="button" class="btn" data-close>Cancelar</button><button type="submit" class="btn primary">Guardar</button></div>
+    </form>`);
+  const f = $("#ov-form", dlg);
+  let chosen = cur.override ? cur.override.shift : "";
+  $$("[data-shift]", dlg).forEach((b) => (b.onclick = () => {
+    chosen = b.dataset.shift;
+    $$("[data-shift]", dlg).forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  }));
+  f.addEventListener("submit", (e) => {
+    e.preventDefault();
+    submitting(f, async () => {
+      await api("PUT", "/api/overrides", { user_id: userId, day: dayStr(n), shift: chosen || null, note: f.elements.note.value });
+      await loadData(); dlg.close(); renderShell(); toast("Turno actualizado");
+    });
+  });
+}
+
+// ---------- Ajustes ----------
+function viewAjustes(root) {
+  const me = state.data.byId.get(state.data.me.id);
+  const s = state.data.settings;
+  const admin = isAdmin();
+  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+
+  root.innerHTML = `
+    <div class="page-head"><div><h1>Ajustes</h1><p>${esc(me.name)} · @${esc(me.username)}</p></div></div>
+
+    <section class="panel">
+      <h2>Mi forma de pago</h2>
+      <form class="form" id="me-pay">
+        ${payFieldsHTML(me, "mp")}
+        <div id="mp-preview"></div>
+        <p class="error" role="alert"></p>
+        <div><button class="btn primary" type="submit">Guardar forma de pago</button></div>
+      </form>
+    </section>
+
+    ${standalone ? "" : `<section class="panel">
+      <h2>Instalar en el teléfono</h2>
+      ${state.installPrompt ? '<p class="muted small">Agrega la app a tu pantalla de inicio para abrirla como una aplicación.</p><div><button class="btn primary" id="install">Instalar app</button></div>'
+        : isIOS ? '<p class="small">En iPhone: abre esta página en <b>Safari</b>, toca el botón <b>Compartir</b> y elige <b>Agregar a pantalla de inicio</b>.</p>'
+        : '<p class="small">En Android: abre esta página en <b>Chrome</b>, toca el menú <b>⋮</b> y elige <b>Agregar a pantalla principal</b> o <b>Instalar aplicación</b>.</p>'}
+    </section>`}
+
+    <section class="panel">
+      <h2>Cambiar contraseña</h2>
+      <form class="form" id="me-pw">
+        <div class="form-grid">
+          <label class="field"><span>Contraseña actual</span><input type="password" id="pw-cur" name="current" autocomplete="current-password" required></label>
+          <label class="field"><span>Nueva contraseña</span><input type="password" id="pw-new" name="next" autocomplete="new-password" minlength="8" required></label>
+        </div>
+        <p class="error" role="alert"></p>
+        <div><button class="btn" type="submit">Cambiar contraseña</button></div>
+      </form>
+    </section>
+
+    ${admin ? `<section class="panel">
+      <h2>Parámetros del sistema</h2>
+      <form class="form" id="settings">
+        <div class="form-grid">
+          <label class="field"><span>Nombre del equipo</span><input type="text" id="st-team" name="team_name" value="${esc(s.team_name)}"></label>
+          <label class="field"><span>Patrón del ciclo</span><input type="text" id="st-pattern" name="pattern" value="${esc(s.pattern)}" pattern="[DNLdnl]{2,60}" required><small>D = día, N = noche, L = libre</small></label>
+          <label class="field"><span>Inicio del ciclo</span><input type="date" id="st-start" name="cycle_start" value="${esc(s.cycle_start)}"><small>Día en que la persona n.º 1 parte el patrón</small></label>
+          <label class="field"><span>Horas por turno</span><input type="number" id="st-hours" name="shift_hours" min="1" max="24" value="${esc(s.shift_hours)}"></label>
+        </div>
+        <div class="row">${[["DDNNLLLL", "4x4 (2 día, 2 noche, 4 libres)"], ["DNLL", "Día, noche, 2 libres"], ["DDDDLLLL", "4x4 sólo día"], ["DDNNLL", "2-2-2"], ["DDDDDDDNNNNNNNLLLLLLLLLLLLLL", "7x7 + 14 libres"]]
+          .map(([p, l]) => `<button type="button" class="btn sm" data-preset="${p}">${l}</button>`).join("")}</div>
+        <div class="form-grid">
+          <label class="field"><span>Retención honorarios (%)</span><input type="number" id="st-ret" name="retencion_pct" step="0.01" min="0" max="40" value="${esc(s.retencion_pct)}"><small>2026: 15,25% · 2027: 16% · 2028: 17%</small></label>
+          <label class="field"><span>Valor UTM (CLP)</span><input type="number" id="st-utm" name="utm" min="0" step="1" value="${esc(s.utm)}"><small>Para el impuesto único. Actualízalo cada mes (sii.cl).</small></label>
+          <label class="field"><span>Recargo en feriado (%)</span><input type="number" id="st-hol" name="holiday_pct" min="0" max="300" step="1" value="${esc(s.holiday_pct)}"></label>
+        </div>
+        <label class="check"><input type="checkbox" id="st-sun" name="sunday_is_holiday" ${s.sunday_is_holiday === "1" ? "checked" : ""}> Pagar los domingos con recargo de feriado</label>
+        <label class="field"><span>Feriados (una fecha AAAA-MM-DD por línea)</span><textarea id="st-holidays" name="holidays" rows="6">${esc(s.holidays)}</textarea><small>Viene cargado con los feriados de Chile 2026–2027. Revisa y agrega los que falten.</small></label>
+        <div class="notice warn small" id="st-warn" hidden>Cambiar el patrón o el inicio del ciclo reordena el calendario de todos desde el primer día. Los pagos ya registrados no cambian.</div>
+        <p class="error" role="alert"></p>
+        <div><button class="btn primary" type="submit">Guardar parámetros</button></div>
+      </form>
+    </section>` : ""}`;
+
+  const mp = $("#me-pay", root);
+  bindPayFields(mp);
+  const preview = () => {
+    const tmp = { ...me, ...formData(mp) };
+    const now = dayStr(TODAY());
+    const y = Number(now.slice(0, 4)), m = Number(now.slice(5, 7));
+    const f0 = dayNum(`${now.slice(0, 7)}-01`);
+    const g = grossByDay(tmp, f0, f0 + daysInMonth(y, m) - 1, state.data.ctx).gross;
+    const ded = monthlyDeductions(tmp, g, state.data.ctx);
+    const total = Object.values(ded).reduce((a, b) => a + b, 0);
+    $("#mp-preview", root).innerHTML = g
+      ? `<div class="notice small">Con esta forma de pago, en ${esc(monthName(m))} recibirías <b>${clp(g - total)}</b> líquido de ${clp(g)} bruto (descuentos ${clp(total)}).</div>`
+      : "";
+  };
+  mp.addEventListener("input", preview);
+  mp.addEventListener("change", preview);
+  preview();
+  mp.addEventListener("submit", (e) => {
+    e.preventDefault();
+    submitting(mp, async () => { await api("PUT", "/api/me", formData(mp)); await loadData(); renderShell(); toast("Forma de pago guardada"); });
+  });
+
+  const pw = $("#me-pw", root);
+  pw.addEventListener("submit", (e) => {
+    e.preventDefault();
+    submitting(pw, async () => { await api("POST", "/api/me/password", formData(pw)); pw.reset(); toast("Contraseña actualizada"); });
+  });
+
+  const inst = $("#install", root);
+  if (inst) inst.onclick = async () => { state.installPrompt.prompt(); await state.installPrompt.userChoice; state.installPrompt = null; renderShell(); };
+
+  const st = $("#settings", root);
+  if (st) {
+    const warn = () => { $("#st-warn", root).hidden = st.elements.pattern.value.toUpperCase() === s.pattern && st.elements.cycle_start.value === s.cycle_start; };
+    st.elements.pattern.addEventListener("input", warn);
+    st.elements.cycle_start.addEventListener("input", warn);
+    $$("[data-preset]", root).forEach((b) => (b.onclick = () => { st.elements.pattern.value = b.dataset.preset; warn(); }));
+    st.addEventListener("submit", (e) => {
+      e.preventDefault();
+      submitting(st, async () => { await api("PUT", "/api/settings", formData(st)); await loadData(); renderShell(); toast("Parámetros guardados"); });
+    });
+  }
+}
+
+// ---------- Inicio ----------
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+}
+boot();
