@@ -1,7 +1,7 @@
 import {
   SHIFT_LABEL, AFPS, dayNum, dayStr, weekday, todayStr, daysInMonth, makeContext, shiftOf, plannedShift,
   isHoliday, periodSummary, periodRange, shiftPeriod, periodLabel, PERIODS, fmtDay, monthName, dowShort, clp,
-  monthlyDeductions, grossByDay,
+  monthlyDeductions, grossByDay, scheduleGaps,
 } from "./calc.js";
 
 // ---------- Utilidades ----------
@@ -77,7 +77,7 @@ window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); stat
 async function loadData() {
   state.data = await api("GET", "/api/bootstrap");
   const d = state.data;
-  d.ctx = makeContext(d.settings, d.overrides);
+  d.ctx = makeContext(d.settings, d.overrides, d.team);
   d.byId = new Map(d.team.map((u) => [u.id, u]));
   d.byId.set(d.me.id, { ...d.byId.get(d.me.id), ...d.me });
   if (!state.personId || !d.byId.has(state.personId)) {
@@ -275,6 +275,14 @@ function bindPeriodBar(root) {
   }));
 }
 
+function hoursLabel() {
+  const s = state.data.settings;
+  const [h, m] = String(s.day_start || "08:00").split(":").map(Number);
+  const len = Number(s.shift_hours) || 12;
+  const fmt = (x) => `${String(((x % 24) + 24) % 24).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+  return `Día ${fmt(h)}–${fmt(h + len)} · Noche ${fmt(h + len)}–${fmt(h + 2 * len)}`;
+}
+
 const payTypeLabel = (u) => u.pay_type === "contrato" ? `Contrato (${u.contract_kind === "indefinido" ? "indefinido" : "plazo fijo"})` : "Boleta de honorarios";
 
 // ---------- Resumen ----------
@@ -404,7 +412,7 @@ function viewCalendario(root) {
 
   root.innerHTML = `
     <div class="page-head">
-      <div><h1>Calendario</h1><p>Patrón ${esc(state.data.settings.pattern)} · turnos de ${esc(state.data.settings.shift_hours)} h</p></div>
+      <div><h1>Calendario</h1><p>${esc(hoursLabel())}${ctx.mode === "patron" ? ` · patrón ${esc(state.data.settings.pattern)}` : ""}</p></div>
       ${mode === "mio" ? personPicker("cal-person") : ""}
     </div>
     <div class="period-bar">
@@ -447,8 +455,13 @@ function teamCalendar(first, last) {
     for (const u of people) { const s = shiftOf(u, n, ctx).shift; if (s === "D") d++; else if (s === "N") nn++; }
     return { d, n: nn };
   });
-  const needD = ctx.pattern.includes("D"), needN = ctx.pattern.includes("N");
+  const auto = ctx.mode === "auto";
+  const needD = auto ? ctx.daySlots : ctx.pattern.includes("D") ? 1 : 0;
+  const needN = auto ? ctx.nightSlots : ctx.pattern.includes("N") ? 1 : 0;
+  // Sólo cuentan como hueco los días desde el inicio de la planificación
+  const short = (n, have, need) => need > 0 && have < need && (!auto || n >= ctx.cycleStart);
   const stats = people.map((u) => ({ u, g: grossByDay(u, first, last, ctx) }));
+  const hasGap = cover.some((c, i) => short(days[i], c.d, needD) || short(days[i], c.n, needN));
 
   return `
   <section class="panel">
@@ -460,14 +473,16 @@ function teamCalendar(first, last) {
         return `<td><button type="button" class="${shift || "none"} ${override ? "ov" : ""}" ${admin ? `data-ov="${u.id}|${n}"` : "tabindex='-1'"} aria-label="${esc(u.name)} ${esc(fmtDay(n))}: ${shift ? SHIFT_LABEL[shift] : "sin turno"}">${shift || "·"}</button></td>`;
       }).join("")}</tr>`).join("")}</tbody>
       <tfoot>
-        ${needD ? `<tr><td class="name">En turno día</td>${cover.map((c) => `<td class="${c.d === 0 ? "gap" : ""}">${c.d}</td>`).join("")}</tr>` : ""}
-        ${needN ? `<tr><td class="name">En turno noche</td>${cover.map((c) => `<td class="${c.n === 0 ? "gap" : ""}">${c.n}</td>`).join("")}</tr>` : ""}
+        ${needD ? `<tr><td class="name">En turno día</td>${cover.map((c, i) => `<td class="${short(days[i], c.d, needD) ? "gap" : ""}">${c.d}</td>`).join("")}</tr>` : ""}
+        ${needN ? `<tr><td class="name">En turno noche</td>${cover.map((c, i) => `<td class="${short(days[i], c.n, needN) ? "gap" : ""}">${c.n}</td>`).join("")}</tr>` : ""}
       </tfoot>
     </table></div>
-    ${cover.some((c) => (needD && c.d === 0) || (needN && c.n === 0)) ? `<div class="notice warn">Hay días sin cobertura (marcados en rojo). ${people.length < ctx.pattern.length / 2 ? "Con este patrón se necesitan más personas para cubrir todos los días." : "Revisa los cambios de turno."}</div>` : ""}
+    ${hasGap ? `<div class="notice warn">Hay turnos sin cubrir (marcados en rojo). ${auto
+      ? "Nadie más está disponible ese día sin romper el descanso después de la noche. Asigna el turno a mano tocando la celda o agrega a otra persona."
+      : "Revisa el patrón o los cambios de turno."}</div>` : ""}
   </section>
   <section class="panel">
-    <div class="panel-head"><h2>Reparto del mes</h2><span class="muted small">Todos siguen el mismo patrón, desfasado en partes iguales</span></div>
+    <div class="panel-head"><h2>Reparto del mes</h2><span class="muted small">${auto ? "Turnos repartidos en partes iguales entre todos" : "Todos siguen el mismo patrón, desfasado en partes iguales"}</span></div>
     <div class="scroll-x"><table>
       <thead><tr><th>Persona</th><th class="num">Días</th><th class="num">Noches</th><th class="num">Feriados</th><th class="num">Total turnos</th></tr></thead>
       <tbody>${stats.map(({ u, g }) => `<tr><td>${esc(u.name)}</td><td class="num">${g.countD}</td><td class="num">${g.countN}</td><td class="num">${g.countHoliday}</td><td class="num"><b>${g.countD + g.countN}</b></td></tr>`).join("")}</tbody>
@@ -528,8 +543,54 @@ function viewEquipo(root) {
   const ctx = state.data.ctx;
   const team = state.data.team;
   const rot = team.filter((u) => u.active && u.in_rotation);
-  const L = ctx.pattern.length;
+  const rulesPanel = ctx.mode === "auto" ? autoRulesPanel(rot) : patternRulesPanel(rot);
 
+  root.innerHTML = `
+    <div class="page-head">
+      <div><h1>Equipo</h1><p>${rot.length} persona(s) en la rotación · ${team.length} cuenta(s) en total</p></div>
+      <button class="btn primary" id="add-member">Agregar integrante</button>
+    </div>
+    ${rulesPanel}
+    <section class="panel">
+      <h2>Integrantes</h2>
+      <p class="small muted">${ctx.mode === "auto" ? "El orden de la lista define quién parte el primer día y quién tiene preferencia en un empate." : "El orden de la lista define quién parte primero en el ciclo."}</p>
+      ${membersList(team, rot)}
+    </section>`;
+  bindEquipo(root, team);
+}
+
+function autoRulesPanel(rot) {
+  const ctx = state.data.ctx;
+  const from = Math.max(TODAY(), ctx.cycleStart);
+  const to = from + 27;
+  const gaps = scheduleGaps(ctx, from, to);
+  const rows = rot.map((u) => ({ u, g: grossByDay(u, from, to, ctx) }));
+  const need = ctx.daySlots + ctx.nightSlots;
+  const minPeople = need + ctx.nightSlots * ctx.restAfterNight;
+  return `
+    <section class="panel">
+      <div class="panel-head"><h2>Reparto automático</h2><a class="btn sm" href="#ajustes">Cambiar reglas</a></div>
+      <div class="lines small">
+        <div><span>Cada día se cubre</span><span>${ctx.daySlots} de día y ${ctx.nightSlots} de noche</span></div>
+        <div><span>Horario</span><span>${esc(hoursLabel())}</span></div>
+        <div><span>Después de una noche</span><span>${ctx.restAfterNight} día(s) libre(s)</span></div>
+        <div><span>Inicio de la planificación</span><span>${esc(fmtDay(ctx.cycleStart, { dow: true }))} ${dayStr(ctx.cycleStart).slice(0, 4)}</span></div>
+      </div>
+      <p class="small muted">Nadie hace dos turnos seguidos: quien hizo noche descansa al día siguiente, y nadie hace día y noche el mismo día. Los turnos se reparten en partes iguales: el día va a quien lleva menos turnos y la noche a quien lleva menos noches.</p>
+      ${!rot.length ? '<div class="notice">Agrega integrantes y márcalos como «Hace turnos» para generar el calendario.</div>'
+        : rot.length < minPeople ? `<div class="notice warn">Con ${rot.length} persona(s) no alcanza: con estas reglas se necesitan al menos ${minPeople}. Quedan ${gaps.length} día(s) con turnos sin cubrir en las próximas 4 semanas.</div>`
+        : gaps.length ? `<div class="notice warn">Hay ${gaps.length} día(s) con turnos sin cubrir en las próximas 4 semanas, por cambios de turno. Revísalos en Calendario → Equipo.</div>`
+        : `<div class="notice good">Cobertura completa en las próximas 4 semanas.</div>`}
+      ${rot.length ? `<div class="scroll-x"><table>
+        <thead><tr><th>Próximas 4 semanas</th><th class="num">Días</th><th class="num">Noches</th><th class="num">Libres</th></tr></thead>
+        <tbody>${rows.map(({ u, g }) => `<tr><td>${esc(u.name)}</td><td class="num">${g.countD}</td><td class="num">${g.countN}</td><td class="num">${28 - g.countD - g.countN}</td></tr>`).join("")}</tbody>
+      </table></div>` : ""}
+    </section>`;
+}
+
+function patternRulesPanel(rot) {
+  const ctx = state.data.ctx;
+  const L = ctx.pattern.length;
   // Cobertura en un ciclo completo
   let minD = Infinity, maxD = 0, minN = Infinity, maxN = 0;
   const probe = rot.map((u) => ({ ...u, start_date: null }));
@@ -543,32 +604,32 @@ function viewEquipo(root) {
   const needD = ctx.pattern.includes("D"), needN = ctx.pattern.includes("N");
   const gaps = rot.length && ((needD && minD === 0) || (needN && minN === 0));
 
-  root.innerHTML = `
-    <div class="page-head">
-      <div><h1>Equipo</h1><p>${rot.length} persona(s) en la rotación · ${team.length} cuenta(s) en total</p></div>
-      <button class="btn primary" id="add-member">Agregar integrante</button>
-    </div>
+  return `
     <section class="panel">
-      <div class="panel-head"><h2>Reparto automático</h2><a class="btn sm" href="#ajustes">Cambiar patrón</a></div>
+      <div class="panel-head"><h2>Patrón fijo</h2><a class="btn sm" href="#ajustes">Cambiar patrón</a></div>
       <div class="cycle" aria-label="Patrón del ciclo">${[...ctx.pattern].map((c) => `<span class="chip ${c}">${c}</span>`).join("")}</div>
       <p class="small muted">Ciclo de ${L} días. Cada integrante sigue el mismo patrón y parte desfasado en partes iguales del ciclo (cada ~${rot.length ? (L / rot.length).toFixed(1).replace(".0", "") : "–"} días), así todos hacen la misma cantidad de días, noches y libres. El orden de la lista define quién parte primero.</p>
       ${rot.length ? `<div class="notice ${gaps ? "warn" : "good"}">${gaps ? "Con " + rot.length + " persona(s) quedan días sin cobertura. " : "Cobertura completa. "}En cada día hay ${needD ? range(minD, maxD) + " persona(s) de día" : ""}${needD && needN ? " y " : ""}${needN ? range(minN, maxN) + " de noche" : ""}.</div>` : '<div class="notice">Agrega integrantes y márcalos como «Hace turnos» para generar el calendario.</div>'}
-    </section>
-    <section class="panel">
-      <h2>Integrantes</h2>
+    </section>`;
+}
+
+function membersList(team, rot) {
+  const showOffset = state.data.ctx.mode === "patron";
+  return `
       ${team.length ? `<div class="members">${team.map((u, i) => `
         <div class="member ${u.active ? "" : "inactive"}">
           <span class="pos">${u.active && u.in_rotation ? rot.indexOf(u) + 1 : "–"}</span>
           <div class="info"><b>${esc(u.name)} ${u.role === "admin" ? '<span class="tag">Admin</span>' : ""} ${!u.active ? '<span class="tag warn">Inactivo</span>' : ""} ${u.active && !u.in_rotation ? '<span class="tag warn">Sin turnos</span>' : ""}</b>
-            <span>@${esc(u.username)} · ${u.pay_type === "contrato" ? "Contrato" : "Honorarios"} · día ${clp(u.rate_day)} / noche ${clp(u.rate_night)}${u.offset !== null && u.offset !== undefined ? ` · desfase ${u.offset}` : ""}</span></div>
+            <span>@${esc(u.username)} · ${u.pay_type === "contrato" ? "Contrato" : "Honorarios"} · día ${clp(u.rate_day)} / noche ${clp(u.rate_night)}${showOffset && u.offset !== null && u.offset !== undefined ? ` · desfase ${u.offset}` : ""}</span></div>
           <div class="acts">
             <button class="btn icon ghost" data-move="${i}|-1" ${i === 0 ? "disabled" : ""} aria-label="Subir">${ICON.up}</button>
             <button class="btn icon ghost" data-move="${i}|1" ${i === team.length - 1 ? "disabled" : ""} aria-label="Bajar">${ICON.down}</button>
             <button class="btn icon" data-edit="${u.id}" aria-label="Editar ${esc(u.name)}">${ICON.edit}</button>
           </div>
-        </div>`).join("")}</div>` : '<p class="empty">Aún no hay integrantes.</p>'}
-    </section>`;
+        </div>`).join("")}</div>` : '<p class="empty">Aún no hay integrantes.</p>'}`;
+}
 
+function bindEquipo(root, team) {
   $("#add-member", root).onclick = () => openMemberDialog(null);
   $$("[data-edit]", root).forEach((b) => (b.onclick = () => openMemberDialog(state.data.byId.get(Number(b.dataset.edit)))));
   $$("[data-move]", root).forEach((b) => (b.onclick = async () => {
@@ -717,7 +778,9 @@ function openOverrideDialog(userId, n) {
   const cur = shiftOf(u, n, ctx);
   const dlg = openDialog("Cambio de turno", `
     <form class="form" id="ov-form">
-      <p><b>${esc(u.name)}</b> · ${esc(fmtDay(n, { dow: true }))} ${dayStr(n).slice(0, 4)}<br><span class="muted small">Según el patrón le toca: ${planned ? SHIFT_LABEL[planned] : "sin turno"}</span></p>
+      <p><b>${esc(u.name)}</b> · ${esc(fmtDay(n, { dow: true }))} ${dayStr(n).slice(0, 4)}<br><span class="muted small">${ctx.mode === "auto"
+        ? (cur.override ? "Este día tiene un cambio manual." : `Según el reparto automático: ${planned ? SHIFT_LABEL[planned] : "sin turno"}.`) + " Desde este día el resto del calendario se reacomoda solo, respetando el descanso."
+        : `Según el patrón le toca: ${planned ? SHIFT_LABEL[planned] : "sin turno"}`}</span></p>
       <div class="seg" role="radiogroup">
         ${[["", "Según patrón"], ["D", "Día"], ["N", "Noche"], ["L", "Libre"]].map(([v, l]) =>
           `<button type="button" data-shift="${v}" aria-pressed="${(cur.override ? cur.override.shift : "") === v}">${l}</button>`).join("")}
@@ -786,12 +849,25 @@ function viewAjustes(root) {
       <form class="form" id="settings">
         <div class="form-grid">
           <label class="field"><span>Nombre del equipo</span><input type="text" id="st-team" name="team_name" value="${esc(s.team_name)}"></label>
-          <label class="field"><span>Patrón del ciclo</span><input type="text" id="st-pattern" name="pattern" value="${esc(s.pattern)}" pattern="[DNLdnl]{2,60}" required><small>D = día, N = noche, L = libre</small></label>
-          <label class="field"><span>Inicio del ciclo</span><input type="date" id="st-start" name="cycle_start" value="${esc(s.cycle_start)}"><small>Día en que la persona n.º 1 parte el patrón</small></label>
+          <label class="field"><span>Inicio de la planificación</span><input type="date" id="st-start" name="cycle_start" value="${esc(s.cycle_start)}"><small>Primer día en que se reparten turnos</small></label>
+          <label class="field"><span>Hora de inicio del turno de día</span><input type="time" id="st-daystart" name="day_start" value="${esc(s.day_start || "08:00")}"></label>
           <label class="field"><span>Horas por turno</span><input type="number" id="st-hours" name="shift_hours" min="1" max="24" value="${esc(s.shift_hours)}"></label>
         </div>
-        <div class="row">${[["DDNNLLLL", "4x4 (2 día, 2 noche, 4 libres)"], ["DNLL", "Día, noche, 2 libres"], ["DDDDLLLL", "4x4 sólo día"], ["DDNNLL", "2-2-2"], ["DDDDDDDNNNNNNNLLLLLLLLLLLLLL", "7x7 + 14 libres"]]
-          .map(([p, l]) => `<button type="button" class="btn sm" data-preset="${p}">${l}</button>`).join("")}</div>
+        <div class="field"><span>Cómo se arma el calendario</span>
+          <div class="choice">
+            <label><input type="radio" name="schedule_mode" value="auto" ${s.schedule_mode !== "patron" ? "checked" : ""}><b>Automático por reglas</b><span>Cubre todos los turnos, respeta el descanso y reparte parejo</span></label>
+            <label><input type="radio" name="schedule_mode" value="patron" ${s.schedule_mode === "patron" ? "checked" : ""}><b>Patrón fijo</b><span>Todos repiten la misma secuencia, desfasados</span></label>
+          </div></div>
+        <div class="form-grid" data-mode="auto" ${s.schedule_mode === "patron" ? "hidden" : ""}>
+          <label class="field"><span>Personas por turno de día</span><input type="number" id="st-dslots" name="day_slots" min="0" max="10" step="1" value="${esc(s.day_slots ?? 1)}"></label>
+          <label class="field"><span>Personas por turno de noche</span><input type="number" id="st-nslots" name="night_slots" min="0" max="10" step="1" value="${esc(s.night_slots ?? 1)}"></label>
+          <label class="field"><span>Días libres después de una noche</span><input type="number" id="st-rest" name="rest_after_night" min="0" max="3" step="1" value="${esc(s.rest_after_night ?? 1)}"></label>
+        </div>
+        <div data-mode="patron" ${s.schedule_mode === "patron" ? "" : "hidden"} class="form">
+          <label class="field"><span>Patrón del ciclo</span><input type="text" id="st-pattern" name="pattern" value="${esc(s.pattern)}" pattern="[DNLdnl]{2,60}"><small>D = día, N = noche, L = libre</small></label>
+          <div class="row">${[["DDNNLLLL", "4x4 (2 día, 2 noche, 4 libres)"], ["DNL", "Día, noche, libre"], ["DNLL", "Día, noche, 2 libres"], ["DDDDLLLL", "4x4 sólo día"], ["DDNNLL", "2-2-2"]]
+            .map(([p, l]) => `<button type="button" class="btn sm" data-preset="${p}">${l}</button>`).join("")}</div>
+        </div>
         <div class="form-grid">
           <label class="field"><span>Retención honorarios (%)</span><input type="number" id="st-ret" name="retencion_pct" step="0.01" min="0" max="40" value="${esc(s.retencion_pct)}"><small>2026: 15,25% · 2027: 16% · 2028: 17%</small></label>
           <label class="field"><span>Valor UTM (CLP)</span><input type="number" id="st-utm" name="utm" min="0" step="1" value="${esc(s.utm)}"><small>Para el impuesto único. Actualízalo cada mes (sii.cl).</small></label>
@@ -799,7 +875,7 @@ function viewAjustes(root) {
         </div>
         <label class="check"><input type="checkbox" id="st-sun" name="sunday_is_holiday" ${s.sunday_is_holiday === "1" ? "checked" : ""}> Pagar los domingos con recargo de feriado</label>
         <label class="field"><span>Feriados (una fecha AAAA-MM-DD por línea)</span><textarea id="st-holidays" name="holidays" rows="6">${esc(s.holidays)}</textarea><small>Viene cargado con los feriados de Chile 2026–2027. Revisa y agrega los que falten.</small></label>
-        <div class="notice warn small" id="st-warn" hidden>Cambiar el patrón o el inicio del ciclo reordena el calendario de todos desde el primer día. Los pagos ya registrados no cambian.</div>
+        <div class="notice warn small" id="st-warn" hidden>Este cambio reordena el calendario de todos desde el inicio de la planificación, y con eso los montos ganados. Los pagos ya registrados no cambian.</div>
         <p class="error" role="alert"></p>
         <div><button class="btn primary" type="submit">Guardar parámetros</button></div>
       </form>
@@ -838,9 +914,15 @@ function viewAjustes(root) {
 
   const st = $("#settings", root);
   if (st) {
-    const warn = () => { $("#st-warn", root).hidden = st.elements.pattern.value.toUpperCase() === s.pattern && st.elements.cycle_start.value === s.cycle_start; };
-    st.elements.pattern.addEventListener("input", warn);
-    st.elements.cycle_start.addEventListener("input", warn);
+    const keys = ["pattern", "cycle_start", "schedule_mode", "day_slots", "night_slots", "rest_after_night"];
+    const initial = Object.fromEntries(keys.map((k) => [k, String(formData(st)[k]).toUpperCase()]));
+    const warn = () => {
+      const now = formData(st);
+      $("#st-warn", root).hidden = keys.every((k) => String(now[k]).toUpperCase() === initial[k]);
+      $$("[data-mode]", root).forEach((el) => (el.hidden = el.dataset.mode !== now.schedule_mode));
+    };
+    st.addEventListener("input", warn);
+    st.addEventListener("change", warn);
     $$("[data-preset]", root).forEach((b) => (b.onclick = () => { st.elements.pattern.value = b.dataset.preset; warn(); }));
     st.addEventListener("submit", (e) => {
       e.preventDefault();

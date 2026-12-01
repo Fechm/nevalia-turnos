@@ -34,29 +34,140 @@ export const todayStr = () => {
 export const daysInMonth = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate(); // m: 1-12
 
 // ---------- Contexto ----------
-export function makeContext(settings, overrides) {
+// team: integrantes en el orden de la rotación (el servidor los entrega ordenados).
+export function makeContext(settings, overrides, team = []) {
   const holidays = new Set(String(settings.holidays || "").split(/\s+/).filter(Boolean));
   const ov = new Map();
-  for (const o of overrides || []) ov.set(`${o.user_id}|${o.day}`, o);
+  const ovByDay = new Map();
+  for (const o of overrides || []) {
+    ov.set(`${o.user_id}|${o.day}`, o);
+    const n = dayNum(o.day);
+    if (!ovByDay.has(n)) ovByDay.set(n, []);
+    ovByDay.get(n).push(o);
+  }
+  const int = (v, def) => (Number.isFinite(Number(v)) && v !== "" ? Math.max(0, Math.round(Number(v))) : def);
   return {
+    mode: settings.schedule_mode === "patron" ? "patron" : "auto",
     pattern: settings.pattern,
     cycleStart: dayNum(settings.cycle_start),
+    daySlots: int(settings.day_slots, 1),
+    nightSlots: int(settings.night_slots, 1),
+    restAfterNight: int(settings.rest_after_night, 1),
     holidays,
     sundayHoliday: settings.sunday_is_holiday === "1",
     holidayPct: Number(settings.holiday_pct) || 0,
     retencionPct: Number(settings.retencion_pct) || 0,
     utm: Number(settings.utm) || 0,
     overrides: ov,
+    ovByDay,
+    members: team.filter((u) => u.active && u.in_rotation),
+    sched: null,
   };
 }
 
-// Turno planificado según el patrón (sin cambios puntuales)
+// Turno planificado (sin mirar el cambio puntual de ESE día; en modo automático
+// los cambios de días anteriores sí influyen, porque el reparto se recalcula desde ellos).
 export function plannedShift(user, n, ctx) {
+  if (ctx.mode === "auto") {
+    if (n < ctx.cycleStart) return null;
+    ensureSchedule(ctx, n);
+    return ctx.sched.days.get(n)?.get(user.id) ?? null;
+  }
   if (user.offset === null || user.offset === undefined) return null;
   if (user.start_date && n < dayNum(user.start_date)) return null;
   const L = ctx.pattern.length;
   const idx = (((n - ctx.cycleStart + user.offset) % L) + L) % L;
   return ctx.pattern[idx];
+}
+
+// Días con turnos sin cubrir (sólo modo automático): Map<día, {D, N}>
+export function scheduleGaps(ctx, from, to) {
+  const out = [];
+  if (ctx.mode !== "auto") return out;
+  ensureSchedule(ctx, to);
+  for (let n = Math.max(from, ctx.cycleStart); n <= to; n++) {
+    const g = ctx.sched.gaps.get(n);
+    if (g) out.push({ n, ...g });
+  }
+  return out;
+}
+
+// ---------- Generador por reglas ----------
+// Cada día se cubren `daySlots` turnos de día y `nightSlots` de noche. Reglas:
+//  1. Un solo turno por persona al día (nunca día y noche seguidos).
+//  2. Quien hizo noche descansa los `restAfterNight` días siguientes
+//     (la noche termina a la mañana siguiente, así no encadena dos turnos).
+//  3. Reparto justo: el día va a quien lleva menos turnos; la noche, a quien lleva
+//     menos noches. Empates: quien no trabajó ayer, y luego el orden de la lista.
+// Los cambios puntuales se respetan y el resto del calendario se reacomoda a partir de ellos.
+// Se calcula de forma determinista desde el inicio, así todos ven el mismo calendario.
+function ensureSchedule(ctx, upTo) {
+  if (!ctx.sched) {
+    ctx.sched = {
+      upTo: ctx.cycleStart - 1,
+      days: new Map(),
+      gaps: new Map(),
+      st: new Map(), // id -> {days, nights, total, lastWork, lastNight}
+    };
+  }
+  const S = ctx.sched;
+  const members = ctx.members;
+  const idx = new Map(members.map((u, i) => [u.id, i]));
+  const startOf = new Map(members.map((u) => [u.id, u.start_date ? dayNum(u.start_date) : -Infinity]));
+
+  for (let n = S.upTo + 1; n <= upTo; n++) {
+    // Integrantes que entran hoy parten con el promedio del equipo, para no recargarlos.
+    const present = members.filter((u) => startOf.get(u.id) <= n);
+    const fresh = present.filter((u) => !S.st.has(u.id));
+    if (fresh.length) {
+      const known = present.filter((u) => S.st.has(u.id)).map((u) => S.st.get(u.id));
+      const avg = (k) => (known.length ? Math.floor(known.reduce((a, s) => a + s[k], 0) / known.length) : 0);
+      for (const u of fresh) S.st.set(u.id, { days: avg("days"), nights: avg("nights"), total: avg("total"), lastWork: -Infinity, lastNight: -Infinity });
+    }
+
+    const assigned = new Map();
+    let needD = ctx.daySlots, needN = ctx.nightSlots;
+    for (const o of ctx.ovByDay.get(n) || []) {
+      assigned.set(o.user_id, o.shift);
+      if (o.shift === "D") needD--;
+      else if (o.shift === "N") needN--;
+    }
+
+    const rested = (u) => {
+      const s = S.st.get(u.id);
+      return n - s.lastNight > ctx.restAfterNight;
+    };
+    let pool = present.filter((u) => !assigned.has(u.id) && rested(u));
+    const workedYesterday = (u) => (S.st.get(u.id).lastWork === n - 1 ? 1 : 0);
+    const by = (...keys) => (a, b) => {
+      for (const k of keys) { const d = k(a) - k(b); if (d) return d; }
+      return idx.get(a.id) - idx.get(b.id);
+    };
+    const st = (k) => (u) => S.st.get(u.id)[k];
+
+    const takeD = pool.slice().sort(by(st("total"), st("days"), workedYesterday)).slice(0, Math.max(0, needD));
+    for (const u of takeD) assigned.set(u.id, "D");
+    pool = pool.filter((u) => !assigned.has(u.id));
+    const takeN = pool.slice().sort(by(st("nights"), st("total"), workedYesterday)).slice(0, Math.max(0, needN));
+    for (const u of takeN) assigned.set(u.id, "N");
+
+    const missD = Math.max(0, needD - takeD.length), missN = Math.max(0, needN - takeN.length);
+    if (missD || missN) S.gaps.set(n, { D: missD, N: missN });
+
+    const day = new Map();
+    for (const u of present) day.set(u.id, assigned.get(u.id) || "L");
+    for (const [id, sh] of assigned) if (!day.has(id)) day.set(id, sh); // cambios a personas fuera de la rotación
+    for (const [id, sh] of day) {
+      const s = S.st.get(id);
+      if (!s || sh === "L") continue;
+      s.total++;
+      s.lastWork = n;
+      if (sh === "D") s.days++;
+      else { s.nights++; s.lastNight = n; }
+    }
+    S.days.set(n, day);
+  }
+  S.upTo = Math.max(S.upTo, upTo);
 }
 
 // Turno efectivo (considera cambios puntuales). Devuelve {shift, override}

@@ -7,8 +7,13 @@ const PBKDF2_ITERATIONS = 100000; // máximo permitido en Workers
 
 export const DEFAULT_SETTINGS = {
   team_name: "Nevalia Turnos",
-  pattern: "DDNNLLLL",          // D = día, N = noche, L = libre
-  cycle_start: "2026-01-01",    // día 0 del ciclo
+  schedule_mode: "auto",        // auto = generador por reglas · patron = patrón fijo repetido
+  day_slots: "1",               // personas en cada turno de día
+  night_slots: "1",             // personas en cada turno de noche
+  rest_after_night: "1",        // días libres obligatorios después de una noche
+  day_start: "08:00",           // hora de inicio del turno de día
+  pattern: "DDNNLLLL",          // modo patrón: D = día, N = noche, L = libre
+  cycle_start: "2026-01-01",    // inicio de la planificación
   shift_hours: "12",
   retencion_pct: "15.25",       // retención honorarios 2026
   utm: "70000",                 // valor UTM para impuesto único (actualizar mensualmente)
@@ -219,13 +224,27 @@ async function route(request, env, url) {
     const b = await body(request);
     const s = {};
     if (b.team_name !== undefined) s.team_name = str(b.team_name, 60) || DEFAULT_SETTINGS.team_name;
-    if (b.pattern !== undefined) {
+    if (b.pattern !== undefined && b.pattern !== "") {
       const pat = String(b.pattern).toUpperCase().replace(/[^DNL]/g, "");
       if (pat.length < 2 || pat.length > 60) throw new HttpError(400, "El patrón debe tener entre 2 y 60 letras D, N o L.");
       if (!/[DN]/.test(pat)) throw new HttpError(400, "El patrón debe incluir al menos un turno de día o de noche.");
       s.pattern = pat;
     }
-    if (b.cycle_start !== undefined) s.cycle_start = dateOrThrow(b.cycle_start, "Fecha de inicio del ciclo inválida.");
+    if (b.cycle_start !== undefined) s.cycle_start = dateOrThrow(b.cycle_start, "Fecha de inicio inválida.");
+    if (b.schedule_mode !== undefined) s.schedule_mode = b.schedule_mode === "patron" ? "patron" : "auto";
+    for (const [k, max] of [["day_slots", 10], ["night_slots", 10], ["rest_after_night", 3]]) {
+      if (b[k] !== undefined) {
+        const n = Number(b[k]);
+        if (!Number.isInteger(n) || n < 0 || n > max) throw new HttpError(400, `El valor de ${k} debe ser un entero entre 0 y ${max}.`);
+        s[k] = String(n);
+      }
+    }
+    if ((s.day_slots ?? "1") === "0" && (s.night_slots ?? "1") === "0")
+      throw new HttpError(400, "Debe haber al menos una persona por turno de día o de noche.");
+    if (b.day_start !== undefined) {
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(b.day_start))) throw new HttpError(400, "Hora de inicio inválida (usa HH:MM).");
+      s.day_start = String(b.day_start);
+    }
     for (const k of ["shift_hours", "retencion_pct", "utm", "holiday_pct"]) {
       if (b[k] !== undefined) {
         const n = Number(b[k]);
