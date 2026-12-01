@@ -30,7 +30,7 @@ export const DEFAULT_SETTINGS = {
 };
 
 const USER_PUBLIC_FIELDS =
-  "id, username, name, role, in_rotation, orden, active, start_date, rate_day, rate_night, " +
+  "id, team_id, username, name, role, in_rotation, orden, active, start_date, rate_day, rate_night, " +
   "pay_type, afp_name, afp_pct, health_pct, contract_kind, must_change_pw";
 
 export default {
@@ -69,23 +69,21 @@ async function route(request, env, url) {
   const method = request.method;
   const db = env.DB;
 
-  if (path === "/api/status" && method === "GET") {
-    const row = await db.prepare("SELECT COUNT(*) AS n FROM users").first();
-    return json({ needsSetup: row.n === 0 });
-  }
-
-  if (path === "/api/setup" && method === "POST") {
-    const row = await db.prepare("SELECT COUNT(*) AS n FROM users").first();
-    if (row.n > 0) throw new HttpError(409, "El sistema ya fue configurado.");
+  // Cualquiera puede crear su propio equipo y queda como su administrador.
+  if (path === "/api/signup" && method === "POST") {
     const b = await body(request);
     const { username, name, password } = cleanCredentials(b, true);
-    const teamName = str(b.team_name, 60) || DEFAULT_SETTINGS.team_name;
+    const teamName = str(b.team_name, 60);
+    if (!teamName) throw new HttpError(400, "Ponle un nombre al equipo.");
+    await usernameFree(db, username);
+    const team = await db.prepare("INSERT INTO teams DEFAULT VALUES").run();
+    const teamId = team.meta.last_row_id;
     const { hash, salt } = await hashPassword(password);
     const res = await db.prepare(
-      `INSERT INTO users (username, name, pass_hash, salt, role, in_rotation, start_date)
-       VALUES (?, ?, ?, ?, 'admin', ?, ?)`
-    ).bind(username, name, hash, salt, b.in_rotation ? 1 : 0, today()).run();
-    await saveSettings(db, { team_name: teamName });
+      `INSERT INTO users (team_id, username, name, pass_hash, salt, role, in_rotation, start_date)
+       VALUES (?, ?, ?, ?, ?, 'admin', ?, ?)`
+    ).bind(teamId, username, name, hash, salt, b.in_rotation ? 1 : 0, today()).run();
+    await saveSettings(db, teamId, { team_name: teamName, cycle_start: today() });
     return createSession(db, res.meta.last_row_id, json({ ok: true }));
   }
 
@@ -110,12 +108,19 @@ async function route(request, env, url) {
   const me = await currentUser(request, db);
   if (!me) throw new HttpError(401, "Tu sesión expiró. Vuelve a ingresar.");
   const isAdmin = me.role === "admin";
+  const teamId = me.team_id;
+  // Verifica que la persona pertenezca al equipo de quien hace la solicitud.
+  const ownUser = async (id) => {
+    const row = await db.prepare("SELECT id FROM users WHERE id = ? AND team_id = ?").bind(Number(id), teamId).first();
+    if (!row) throw new HttpError(404, "Esa persona no está en tu equipo.");
+    return row.id;
+  };
 
   if (path === "/api/bootstrap" && method === "GET") {
-    const settings = await loadSettings(db);
+    const settings = await loadSettings(db, teamId);
     const users = (await db.prepare(
-      `SELECT ${USER_PUBLIC_FIELDS} FROM users ORDER BY orden, id`
-    ).all()).results;
+      `SELECT ${USER_PUBLIC_FIELDS} FROM users WHERE team_id = ? ORDER BY orden, id`
+    ).bind(teamId).all()).results;
     const offsets = rotationOffsets(users, settings.pattern.length);
     const team = users
       .filter((u) => isAdmin || u.active)
@@ -123,10 +128,14 @@ async function route(request, env, url) {
         ? { ...u, offset: offsets[u.id] ?? null }
         : { id: u.id, name: u.name, in_rotation: u.in_rotation, active: u.active, start_date: u.start_date, offset: offsets[u.id] ?? null });
     const payments = (isAdmin
-      ? await db.prepare("SELECT * FROM payments ORDER BY pay_date DESC, id DESC").all()
+      ? await db.prepare(
+        `SELECT p.* FROM payments p JOIN users u ON u.id = p.user_id WHERE u.team_id = ? ORDER BY p.pay_date DESC, p.id DESC`
+      ).bind(teamId).all()
       : await db.prepare("SELECT * FROM payments WHERE user_id = ? ORDER BY pay_date DESC, id DESC").bind(me.id).all()
     ).results;
-    const overrides = (await db.prepare("SELECT user_id, day, shift, note FROM overrides").all()).results;
+    const overrides = (await db.prepare(
+      "SELECT o.user_id, o.day, o.shift, o.note FROM overrides o JOIN users u ON u.id = o.user_id WHERE u.team_id = ?"
+    ).bind(teamId).all()).results;
     return json({ me: { ...me, offset: offsets[me.id] ?? null }, settings, team, payments, overrides });
   }
 
@@ -158,17 +167,16 @@ async function route(request, env, url) {
   if (path === "/api/users" && method === "POST") {
     const b = await body(request);
     const { username, name, password } = cleanCredentials(b, true);
-    const exists = await db.prepare("SELECT 1 FROM users WHERE username = ?").bind(username).first();
-    if (exists) throw new HttpError(409, `El usuario "${username}" ya existe.`);
+    await usernameFree(db, username);
     const f = userFields(b);
     const p = payFields(b);
     const { hash, salt } = await hashPassword(password);
-    const max = await db.prepare("SELECT COALESCE(MAX(orden), -1) AS m FROM users").first();
+    const max = await db.prepare("SELECT COALESCE(MAX(orden), -1) AS m FROM users WHERE team_id = ?").bind(teamId).first();
     await db.prepare(
-      `INSERT INTO users (username, name, pass_hash, salt, role, in_rotation, orden, active, start_date,
+      `INSERT INTO users (team_id, username, name, pass_hash, salt, role, in_rotation, orden, active, start_date,
          rate_day, rate_night, pay_type, afp_name, afp_pct, health_pct, contract_kind, must_change_pw)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
-    ).bind(username, name, hash, salt, f.role, f.in_rotation, max.m + 1, f.start_date,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
+    ).bind(teamId, username, name, hash, salt, f.role, f.in_rotation, max.m + 1, f.start_date,
       f.rate_day, f.rate_night, p.pay_type, p.afp_name, p.afp_pct, p.health_pct, p.contract_kind).run();
     return json({ ok: true });
   }
@@ -176,14 +184,14 @@ async function route(request, env, url) {
   if (path === "/api/users/order" && method === "POST") {
     const b = await body(request);
     if (!Array.isArray(b.ids)) throw new HttpError(400, "Orden inválido.");
-    const stmts = b.ids.map((id, i) => db.prepare("UPDATE users SET orden = ? WHERE id = ?").bind(i, Number(id)));
+    const stmts = b.ids.map((id, i) => db.prepare("UPDATE users SET orden = ? WHERE id = ? AND team_id = ?").bind(i, Number(id), teamId));
     if (stmts.length) await db.batch(stmts);
     return json({ ok: true });
   }
 
   let m = path.match(/^\/api\/users\/(\d+)$/);
   if (m && method === "PUT") {
-    const id = Number(m[1]);
+    const id = await ownUser(m[1]);
     const b = await body(request);
     const name = str(b.name, 80);
     if (!name) throw new HttpError(400, "El nombre es obligatorio.");
@@ -209,7 +217,7 @@ async function route(request, env, url) {
   }
 
   if (m && method === "DELETE") {
-    const id = Number(m[1]);
+    const id = await ownUser(m[1]);
     if (id === me.id) throw new HttpError(400, "No puedes eliminar tu propia cuenta.");
     await db.batch([
       db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id),
@@ -258,15 +266,15 @@ async function route(request, env, url) {
       for (const d of days) if (!isDate(d)) throw new HttpError(400, `Feriado con fecha inválida: ${d}`);
       s.holidays = [...new Set(days)].sort().join("\n");
     }
-    await saveSettings(db, s);
+    await saveSettings(db, teamId, s);
     return json({ ok: true });
   }
 
   if (path === "/api/payments" && method === "POST") {
     const b = await body(request);
-    const userId = Number(b.user_id);
+    if (!Number(b.user_id)) throw new HttpError(400, "Selecciona a quién se le pagó.");
+    const userId = await ownUser(b.user_id);
     const amount = Math.round(Number(b.amount));
-    if (!userId) throw new HttpError(400, "Selecciona a quién se le pagó.");
     if (!Number.isFinite(amount) || amount <= 0) throw new HttpError(400, "El monto debe ser mayor a cero.");
     const day = dateOrThrow(b.pay_date, "Fecha de pago inválida.");
     await db.prepare("INSERT INTO payments (user_id, pay_date, amount, note, created_by) VALUES (?, ?, ?, ?, ?)")
@@ -276,13 +284,15 @@ async function route(request, env, url) {
 
   m = path.match(/^\/api\/payments\/(\d+)$/);
   if (m && method === "DELETE") {
-    await db.prepare("DELETE FROM payments WHERE id = ?").bind(Number(m[1])).run();
+    await db.prepare(
+      "DELETE FROM payments WHERE id = ? AND user_id IN (SELECT id FROM users WHERE team_id = ?)"
+    ).bind(Number(m[1]), teamId).run();
     return json({ ok: true });
   }
 
   if (path === "/api/overrides" && method === "PUT") {
     const b = await body(request);
-    const userId = Number(b.user_id);
+    const userId = await ownUser(b.user_id);
     const day = dateOrThrow(b.day, "Fecha inválida.");
     if (!b.shift) {
       await db.prepare("DELETE FROM overrides WHERE user_id = ? AND day = ?").bind(userId, day).run();
@@ -353,17 +363,24 @@ function payFields(b) {
 
 // ---------- Settings ----------
 
-async function loadSettings(db) {
-  const rows = (await db.prepare("SELECT key, value FROM settings").all()).results;
+async function loadSettings(db, teamId) {
+  const rows = (await db.prepare("SELECT key, value FROM settings WHERE team_id = ?").bind(teamId).all()).results;
   const s = { ...DEFAULT_SETTINGS };
   for (const r of rows) s[r.key] = r.value;
   return s;
 }
 
-async function saveSettings(db, s) {
+async function saveSettings(db, teamId, s) {
   const stmts = Object.entries(s).map(([k, v]) =>
-    db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(k, String(v)));
+    db.prepare(
+      "INSERT INTO settings (team_id, key, value) VALUES (?, ?, ?) ON CONFLICT(team_id, key) DO UPDATE SET value = excluded.value"
+    ).bind(teamId, k, String(v)));
   if (stmts.length) await db.batch(stmts);
+}
+
+async function usernameFree(db, username) {
+  const exists = await db.prepare("SELECT 1 FROM users WHERE username = ?").bind(username).first();
+  if (exists) throw new HttpError(409, `El usuario "${username}" ya está en uso. Elige otro.`);
 }
 
 // ---------- Sesiones y contraseñas ----------

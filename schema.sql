@@ -1,8 +1,15 @@
 -- Esquema de la base de datos (Cloudflare D1 / SQLite)
+-- Varios equipos: cada equipo tiene sus integrantes, sus parámetros y sus pagos, separados del resto.
+
+CREATE TABLE IF NOT EXISTS teams (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
 
 CREATE TABLE IF NOT EXISTS users (
   id              INTEGER PRIMARY KEY AUTOINCREMENT,
-  username        TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  team_id         INTEGER NOT NULL REFERENCES teams(id),
+  username        TEXT NOT NULL UNIQUE COLLATE NOCASE,  -- único en toda la app: se ingresa sólo con usuario
   name            TEXT NOT NULL,
   pass_hash       TEXT NOT NULL,
   salt            TEXT NOT NULL,
@@ -29,8 +36,10 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 
 CREATE TABLE IF NOT EXISTS settings (
-  key    TEXT PRIMARY KEY,
-  value  TEXT NOT NULL
+  team_id  INTEGER NOT NULL,
+  key      TEXT NOT NULL,
+  value    TEXT NOT NULL,
+  PRIMARY KEY (team_id, key)
 );
 
 CREATE TABLE IF NOT EXISTS payments (
@@ -52,5 +61,6 @@ CREATE TABLE IF NOT EXISTS overrides (
   PRIMARY KEY (user_id, day)
 );
 
+CREATE INDEX IF NOT EXISTS idx_users_team ON users(team_id, orden);
 CREATE INDEX IF NOT EXISTS idx_payments_user ON payments(user_id, pay_date);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);

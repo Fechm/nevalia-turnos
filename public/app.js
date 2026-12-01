@@ -63,12 +63,12 @@ async function submitting(form, fn) {
 const TODAY = () => dayNum(todayStr());
 const state = {
   data: null,
-  needsSetup: false,
   view: "resumen",
   personId: null,
   period: { type: "mes", anchor: TODAY() },
   cal: { mode: "mio", anchor: TODAY() },
   payFilter: "",
+  ajTab: "cuenta",
   installPrompt: null,
 };
 
@@ -88,6 +88,7 @@ async function loadData() {
 }
 
 const isAdmin = () => state.data?.me.role === "admin";
+const initials = (name) => String(name || "").trim().split(/\s+/).slice(0, 2).map((w) => w[0] || "").join("").toUpperCase() || "?";
 const person = () => (isAdmin() ? state.data.byId.get(state.personId) : state.data.byId.get(state.data.me.id));
 const paymentsOf = (uid) => state.data.payments.filter((p) => p.user_id === uid);
 
@@ -116,11 +117,7 @@ const ICON = {
 // ---------- Render raíz ----------
 async function boot() {
   try {
-    const st = await api("GET", "/api/status");
-    state.needsSetup = st.needsSetup;
-    if (!st.needsSetup) {
-      try { await loadData(); } catch (e) { if (!(e instanceof ApiError && e.status === 401)) throw e; }
-    }
+    try { await loadData(); } catch (e) { if (!(e instanceof ApiError && e.status === 401)) throw e; }
   } catch (e) {
     app.innerHTML = `<div class="auth"><div class="auth-card"><h2>No se pudo conectar</h2><p class="muted">${esc(e.message)}</p><button class="btn primary" onclick="location.reload()">Reintentar</button></div></div>`;
     return;
@@ -136,7 +133,7 @@ window.addEventListener("hashchange", () => {
 });
 
 function render() {
-  if (!state.data) return state.needsSetup ? renderSetup() : renderLogin();
+  if (!state.data) return state.view === "nuevo-equipo" ? renderSignup() : renderLogin();
   if (state.data.me.must_change_pw) return renderForcedPassword();
   renderShell();
 }
@@ -156,7 +153,8 @@ function renderLogin() {
     <label class="field"><span>Contraseña</span><input type="password" id="login-pass" name="password" autocomplete="current-password" required></label>
     <p class="error" role="alert"></p>
     <button class="btn primary block" type="submit">Ingresar</button>
-    <p class="muted small">¿Olvidaste tu contraseña? Pídele al administrador que la restablezca.</p>
+    <p class="muted small">¿Olvidaste tu contraseña? Pídele a un administrador de tu equipo que la restablezca.</p>
+    <div class="auth-alt">¿Tu equipo aún no usa Nevalia Turnos? <a href="#nuevo-equipo">Crear un equipo</a></div>
   </form></div>`;
   const f = $("#login");
   f.addEventListener("submit", (e) => {
@@ -166,25 +164,27 @@ function renderLogin() {
   $("#login-user").focus();
 }
 
-function renderSetup() {
+function renderSignup() {
   app.innerHTML = `
   <div class="auth"><form class="auth-card form" id="setup">
-    ${BRAND("Configuración inicial")}
-    <h1>Crea la cuenta de administrador</h1>
-    <p class="muted small">Esta cuenta administra al equipo, los valores de turno y los pagos. Sólo se pide la primera vez.</p>
-    <label class="field"><span>Nombre del equipo o faena</span><input type="text" id="setup-team" name="team_name" placeholder="Ej: Planta Norte – Operaciones"></label>
+    ${BRAND("Calendario de 4to turno y pagos")}
+    <h1>Crea tu equipo</h1>
+    <p class="muted small">Quedarás como administrador: agregas a los integrantes, defines los valores de turno y registras los pagos. Después puedes nombrar a otros administradores.</p>
+    <label class="field"><span>Nombre del equipo</span><input type="text" id="setup-team" name="team_name" required placeholder="Ej: Urgencias Clínica Norte"></label>
     <label class="field"><span>Tu nombre</span><input type="text" id="setup-name" name="name" required></label>
-    <label class="field"><span>Usuario</span><input type="text" id="setup-user" name="username" autocapitalize="none" required pattern="[a-zA-Z0-9._-]{3,40}"><small>Letras, números, punto o guion. Ej: fchavez</small></label>
+    <label class="field"><span>Usuario</span><input type="text" id="setup-user" name="username" autocapitalize="none" required pattern="[a-zA-Z0-9._-]{3,40}"><small>Letras, números, punto o guion. Ej: jperez</small></label>
     <label class="field"><span>Contraseña</span><input type="password" id="setup-pass" name="password" autocomplete="new-password" minlength="8" required></label>
     <label class="check"><input type="checkbox" id="setup-rot" name="in_rotation"> Yo también hago turnos</label>
     <p class="error" role="alert"></p>
-    <button class="btn primary block" type="submit">Crear y entrar</button>
+    <button class="btn primary block" type="submit">Crear equipo y entrar</button>
+    <div class="auth-alt">¿Ya tienes cuenta? <a href="#">Ingresar</a></div>
   </form></div>`;
   const f = $("#setup");
   f.addEventListener("submit", (e) => {
     e.preventDefault();
-    submitting(f, async () => { await api("POST", "/api/setup", formData(f)); state.needsSetup = false; await loadData(); state.view = "equipo"; location.hash = "equipo"; render(); });
+    submitting(f, async () => { await api("POST", "/api/signup", formData(f)); await loadData(); state.view = "equipo"; location.hash = "equipo"; render(); });
   });
+  $("#setup-team").focus();
 }
 
 function renderForcedPassword() {
@@ -223,12 +223,16 @@ function renderShell() {
   app.innerHTML = `
   <div class="shell">
     <header class="topbar">
-      <div class="brand"><img src="/icons/simbolo.png" alt="Nevalia"><div class="brand-name">${esc(state.data.settings.team_name)}</div></div>
-      <div class="who"><span>${esc(state.data.me.name)}${admin ? ' <span class="tag">Admin</span>' : ""}</span>
-      <button class="btn sm" id="logout">Salir</button></div>
+      <a class="brand" href="#resumen" style="text-decoration:none;color:inherit"><img src="/icons/simbolo.png" alt="">
+        <div><div class="brand-name">Nevalia Turnos</div><div class="brand-sub">${esc(state.data.settings.team_name)}</div></div></a>
+      <div class="who">
+        <div class="who-text"><b>${esc(state.data.me.name)}</b><span>${admin ? "Administrador" : "Integrante"}</span></div>
+        <span class="avatar" aria-hidden="true">${esc(initials(state.data.me.name))}</span>
+        <button class="btn sm ghost" id="logout">Salir</button></div>
     </header>
     <nav class="nav" aria-label="Secciones">
       ${tabs.map(([k, label]) => `<a href="#${k}" ${k === state.view ? 'aria-current="page"' : ""}>${ICON[k]}<span>${label}</span></a>`).join("")}
+      <div class="nav-foot">Una herramienta de Nevalia</div>
     </nav>
     <main class="content" id="view"></main>
   </div>`;
@@ -765,7 +769,7 @@ function openMemberDialog(u) {
         <label class="field"><span>Fecha de ingreso</span><input type="date" id="mf-start" name="start_date" value="${esc(d.start_date || todayStr())}"><small>Desde aquí se generan sus turnos y su saldo.</small></label>
         <label class="field"><span>Valor turno día (bruto)</span><input type="number" id="mf-rd" name="rate_day" min="0" step="1" value="${esc(d.rate_day)}" placeholder="Ej: 60000"></label>
         <label class="field"><span>Valor turno noche (bruto)</span><input type="number" id="mf-rn" name="rate_night" min="0" step="1" value="${esc(d.rate_night)}" placeholder="Ej: 70000"></label>
-        <label class="field"><span>Rol</span><select id="mf-role" name="role" ${self ? "disabled" : ""}><option value="worker">Integrante</option><option value="admin" ${d.role === "admin" ? "selected" : ""}>Administrador</option></select></label>
+        <label class="field"><span>Rol</span><select id="mf-role" name="role" ${self ? "disabled" : ""}><option value="worker">Integrante</option><option value="admin" ${d.role === "admin" ? "selected" : ""}>Administrador</option></select><small>${self ? "Otro administrador puede cambiar tu rol." : "Un administrador gestiona el equipo, los turnos y los pagos. Puede haber varios."}</small></label>
       </div>
       <div class="row">
         <label class="check"><input type="checkbox" id="mf-rot" name="in_rotation" ${d.in_rotation ? "checked" : ""}> Hace turnos</label>
@@ -919,81 +923,57 @@ function coverHelp(u, n) {
 }
 
 // ---------- Ajustes ----------
+const AJ_TABS = [["cuenta", "Mi cuenta"], ["calendario", "Calendario"], ["remuneraciones", "Remuneraciones"], ["feriados", "Feriados"]];
+
+function setRow(label, help, control) {
+  return `<div class="set-row"><div class="set-label"><b>${label}</b>${help ? `<small>${help}</small>` : ""}</div><div class="set-ctl">${control}</div></div>`;
+}
+
+function card(id, title, desc, body, foot) {
+  return `<form class="card" id="${id}" novalidate>
+    <div class="card-head"><h2>${title}</h2>${desc ? `<p>${desc}</p>` : ""}</div>
+    <div class="card-body">${body}</div>
+    ${foot ? `<div class="card-foot"><p class="error" role="alert"></p>${foot}</div>` : ""}
+  </form>`;
+}
+
 function viewAjustes(root) {
   const me = state.data.byId.get(state.data.me.id);
-  const s = state.data.settings;
   const admin = isAdmin();
-  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
-  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+  if (!admin || !AJ_TABS.some(([k]) => k === state.ajTab)) state.ajTab = "cuenta";
+  const tab = state.ajTab;
 
   root.innerHTML = `
-    <div class="page-head"><div><h1>Ajustes</h1><p>${esc(me.name)} · @${esc(me.username)}</p></div></div>
+    <div class="page-head"><div><h1>Ajustes</h1>
+      <p>${esc(me.name)} · @${esc(me.username)} · ${admin ? "Administrador" : "Integrante"} de ${esc(state.data.settings.team_name)}</p></div></div>
+    ${admin ? `<div class="subtabs" role="tablist" aria-label="Secciones de ajustes">${AJ_TABS.map(([k, l]) =>
+      `<button type="button" role="tab" data-ajtab="${k}" aria-selected="${k === tab}" aria-current="${k === tab}">${l}</button>`).join("")}</div>` : ""}
+    <div class="form" id="aj-body"></div>`;
 
-    <section class="panel">
-      <h2>Mi forma de pago</h2>
-      <form class="form" id="me-pay">
-        ${payFieldsHTML(me, "mp")}
-        <div id="mp-preview"></div>
-        <p class="error" role="alert"></p>
-        <div><button class="btn primary" type="submit">Guardar forma de pago</button></div>
-      </form>
-    </section>
+  $$("[data-ajtab]", root).forEach((b) => (b.onclick = () => { state.ajTab = b.dataset.ajtab; viewAjustes(root); }));
+  const body = $("#aj-body", root);
+  ({ cuenta: ajCuenta, calendario: ajCalendario, remuneraciones: ajRemuneraciones, feriados: ajFeriados })[tab](body, me);
+}
 
-    ${standalone ? "" : `<section class="panel">
-      <h2>Instalar en el teléfono</h2>
-      ${state.installPrompt ? '<p class="muted small">Agrega la app a tu pantalla de inicio para abrirla como una aplicación.</p><div><button class="btn primary" id="install">Instalar app</button></div>'
-        : isIOS ? '<p class="small">En iPhone: abre esta página en <b>Safari</b>, toca el botón <b>Compartir</b> y elige <b>Agregar a pantalla de inicio</b>.</p>'
-        : '<p class="small">En Android: abre esta página en <b>Chrome</b>, toca el menú <b>⋮</b> y elige <b>Agregar a pantalla principal</b> o <b>Instalar aplicación</b>.</p>'}
-    </section>`}
+function ajCuenta(root, me) {
+  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+  root.innerHTML = `
+    ${card("me-pay", "Mi forma de pago", "Con esto se calcula tu líquido estimado en Resumen.",
+      `${payFieldsHTML(me, "mp")}<div id="mp-preview"></div>`,
+      '<button class="btn primary" type="submit">Guardar forma de pago</button>')}
 
-    <section class="panel">
-      <h2>Cambiar contraseña</h2>
-      <form class="form" id="me-pw">
-        <div class="form-grid">
-          <label class="field"><span>Contraseña actual</span><input type="password" id="pw-cur" name="current" autocomplete="current-password" required></label>
-          <label class="field"><span>Nueva contraseña</span><input type="password" id="pw-new" name="next" autocomplete="new-password" minlength="8" required></label>
-        </div>
-        <p class="error" role="alert"></p>
-        <div><button class="btn" type="submit">Cambiar contraseña</button></div>
-      </form>
-    </section>
+    ${card("me-pw", "Contraseña", "Mínimo 8 caracteres. Al cambiarla sigues conectado en este dispositivo.",
+      `<div class="form-grid">
+        <label class="field"><span>Contraseña actual</span><input type="password" id="pw-cur" name="current" autocomplete="current-password" required></label>
+        <label class="field"><span>Nueva contraseña</span><input type="password" id="pw-new" name="next" autocomplete="new-password" minlength="8" required></label>
+      </div>`,
+      '<button class="btn" type="submit">Cambiar contraseña</button>')}
 
-    ${admin ? `<section class="panel">
-      <h2>Parámetros del sistema</h2>
-      <form class="form" id="settings">
-        <div class="form-grid">
-          <label class="field"><span>Nombre del equipo</span><input type="text" id="st-team" name="team_name" value="${esc(s.team_name)}"></label>
-          <label class="field"><span>Inicio de la planificación</span><input type="date" id="st-start" name="cycle_start" value="${esc(s.cycle_start)}"><small>Primer día en que se reparten turnos</small></label>
-          <label class="field"><span>Hora de inicio del turno de día</span><input type="time" id="st-daystart" name="day_start" value="${esc(s.day_start || "08:00")}"></label>
-          <label class="field"><span>Horas por turno</span><input type="number" id="st-hours" name="shift_hours" min="1" max="24" value="${esc(s.shift_hours)}"></label>
-        </div>
-        <div class="field"><span>Cómo se arma el calendario</span>
-          <div class="choice">
-            <label><input type="radio" name="schedule_mode" value="auto" ${s.schedule_mode !== "patron" ? "checked" : ""}><b>Automático por reglas</b><span>Cubre todos los turnos, respeta el descanso y reparte parejo</span></label>
-            <label><input type="radio" name="schedule_mode" value="patron" ${s.schedule_mode === "patron" ? "checked" : ""}><b>Patrón fijo</b><span>Todos repiten la misma secuencia, desfasados</span></label>
-          </div></div>
-        <div class="form-grid" data-mode="auto" ${s.schedule_mode === "patron" ? "hidden" : ""}>
-          <label class="field"><span>Personas por turno de día</span><input type="number" id="st-dslots" name="day_slots" min="0" max="10" step="1" value="${esc(s.day_slots ?? 1)}"></label>
-          <label class="field"><span>Personas por turno de noche</span><input type="number" id="st-nslots" name="night_slots" min="0" max="10" step="1" value="${esc(s.night_slots ?? 1)}"></label>
-          <label class="field"><span>Días libres después de una noche</span><input type="number" id="st-rest" name="rest_after_night" min="0" max="3" step="1" value="${esc(s.rest_after_night ?? 1)}"></label>
-        </div>
-        <div data-mode="patron" ${s.schedule_mode === "patron" ? "" : "hidden"} class="form">
-          <label class="field"><span>Patrón del ciclo</span><input type="text" id="st-pattern" name="pattern" value="${esc(s.pattern)}" pattern="[DNLdnl]{2,60}"><small>D = día, N = noche, L = libre</small></label>
-          <div class="row">${[["DDNNLLLL", "4x4 (2 día, 2 noche, 4 libres)"], ["DNL", "Día, noche, libre"], ["DNLL", "Día, noche, 2 libres"], ["DDDDLLLL", "4x4 sólo día"], ["DDNNLL", "2-2-2"]]
-            .map(([p, l]) => `<button type="button" class="btn sm" data-preset="${p}">${l}</button>`).join("")}</div>
-        </div>
-        <div class="form-grid">
-          <label class="field"><span>Retención honorarios (%)</span><input type="number" id="st-ret" name="retencion_pct" step="0.01" min="0" max="40" value="${esc(s.retencion_pct)}"><small>2026: 15,25% · 2027: 16% · 2028: 17%</small></label>
-          <label class="field"><span>Valor UTM (CLP)</span><input type="number" id="st-utm" name="utm" min="0" step="1" value="${esc(s.utm)}"><small>Para el impuesto único. Actualízalo cada mes (sii.cl).</small></label>
-          <label class="field"><span>Recargo en feriado (%)</span><input type="number" id="st-hol" name="holiday_pct" min="0" max="300" step="1" value="${esc(s.holiday_pct)}"></label>
-        </div>
-        <label class="check"><input type="checkbox" id="st-sun" name="sunday_is_holiday" ${s.sunday_is_holiday === "1" ? "checked" : ""}> Pagar los domingos con recargo de feriado</label>
-        <label class="field"><span>Feriados (una fecha AAAA-MM-DD por línea)</span><textarea id="st-holidays" name="holidays" rows="6">${esc(s.holidays)}</textarea><small>Viene cargado con los feriados de Chile 2026–2027. Revisa y agrega los que falten.</small></label>
-        <div class="notice warn small" id="st-warn" hidden>Este cambio reordena el calendario de todos desde el inicio de la planificación, y con eso los montos ganados. Los pagos ya registrados no cambian.</div>
-        <p class="error" role="alert"></p>
-        <div><button class="btn primary" type="submit">Guardar parámetros</button></div>
-      </form>
-    </section>` : ""}`;
+    ${standalone ? "" : card("install-card", "Instalar en el teléfono", "Ábrela desde la pantalla de inicio, como cualquier aplicación.",
+      state.installPrompt ? '<div><button class="btn primary" type="button" id="install">Instalar app</button></div>'
+        : isIOS ? '<p class="small">En iPhone: abre esta página en <b>Safari</b>, toca <b>Compartir</b> y elige <b>Agregar a pantalla de inicio</b>.</p>'
+        : '<p class="small">En Android: abre esta página en <b>Chrome</b>, toca el menú <b>⋮</b> y elige <b>Instalar aplicación</b> o <b>Agregar a pantalla principal</b>.</p>', "")}`;
 
   const mp = $("#me-pay", root);
   bindPayFields(mp);
@@ -1006,7 +986,7 @@ function viewAjustes(root) {
     const ded = monthlyDeductions(tmp, g, state.data.ctx);
     const total = Object.values(ded).reduce((a, b) => a + b, 0);
     $("#mp-preview", root).innerHTML = g
-      ? `<div class="notice small">Con esta forma de pago, en ${esc(monthName(m))} recibirías <b>${clp(g - total)}</b> líquido de ${clp(g)} bruto (descuentos ${clp(total)}).</div>`
+      ? `<div class="notice">Con esta forma de pago, en ${esc(monthName(m))} recibirías <b>${clp(g - total)}</b> líquido de ${clp(g)} bruto (descuentos ${clp(total)}).</div>`
       : "";
   };
   mp.addEventListener("input", preview);
@@ -1020,29 +1000,118 @@ function viewAjustes(root) {
   const pw = $("#me-pw", root);
   pw.addEventListener("submit", (e) => {
     e.preventDefault();
+    if (!pw.reportValidity()) return;
     submitting(pw, async () => { await api("POST", "/api/me/password", formData(pw)); pw.reset(); toast("Contraseña actualizada"); });
   });
 
   const inst = $("#install", root);
   if (inst) inst.onclick = async () => { state.installPrompt.prompt(); await state.installPrompt.userChoice; state.installPrompt = null; renderShell(); };
+}
 
+function saveSettingsForm(form, msg) {
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (!form.reportValidity()) return;
+    submitting(form, async () => { await api("PUT", "/api/settings", formData(form)); await loadData(); renderShell(); toast(msg); });
+  });
+}
+
+function numInput(id, name, value, attrs, unit) {
+  const input = `<input type="number" id="${id}" name="${name}" value="${esc(value)}" ${attrs}>`;
+  return unit ? `<div class="input-unit">${input}<span>${unit}</span></div>` : input;
+}
+
+function ajCalendario(root) {
+  const s = state.data.settings;
+  const patron = s.schedule_mode === "patron";
+  root.innerHTML = `
+    ${card("st-team-form", "Equipo", "Aparece en la cabecera y en el calendario que se imprime.",
+      `<div class="set-list">${setRow("Nombre del equipo", "", `<input type="text" id="st-team" name="team_name" maxlength="60" required value="${esc(s.team_name)}">`)}</div>`,
+      '<button class="btn primary" type="submit">Guardar</button>')}
+
+    ${card("settings", "Cómo se arma el calendario", "Las reglas con que se reparten los turnos entre quienes hacen turnos.",
+      `<div class="choice" role="radiogroup" aria-label="Forma de armar el calendario">
+          <label><input type="radio" name="schedule_mode" value="auto" ${!patron ? "checked" : ""}><b>Automático por reglas</b><span>Cubre todos los turnos, respeta el descanso y reparte parejo</span></label>
+          <label><input type="radio" name="schedule_mode" value="patron" ${patron ? "checked" : ""}><b>Patrón fijo</b><span>Todos repiten la misma secuencia, desfasados</span></label>
+        </div>
+        <div class="set-list" data-mode="auto" ${patron ? "hidden" : ""}>
+          ${setRow("Personas por turno de día", "", numInput("st-dslots", "day_slots", s.day_slots ?? 1, 'min="0" max="10" step="1"'))}
+          ${setRow("Personas por turno de noche", "", numInput("st-nslots", "night_slots", s.night_slots ?? 1, 'min="0" max="10" step="1"'))}
+          ${setRow("Descanso después de una noche", "Días libres obligatorios antes de volver a trabajar", numInput("st-rest", "rest_after_night", s.rest_after_night ?? 1, 'min="0" max="3" step="1"', "días"))}
+        </div>
+        <div class="set-list" data-mode="patron" ${patron ? "" : "hidden"}>
+          ${setRow("Patrón del ciclo", "D = día, N = noche, L = libre", `<input type="text" id="st-pattern" name="pattern" value="${esc(s.pattern)}" pattern="[DNLdnl]{2,60}" style="text-transform:uppercase;letter-spacing:.08em">`)}
+          <div class="row">${[["DDNNLLLL", "4x4"], ["DNL", "Día, noche, libre"], ["DNLL", "Día, noche, 2 libres"], ["DDNNLL", "2-2-2"], ["DDDDLLLL", "4x4 sólo día"]]
+            .map(([p, l]) => `<button type="button" class="btn sm" data-preset="${p}">${l}</button>`).join("")}</div>
+        </div>
+        <div class="set-list">
+          ${setRow("Inicio de la planificación", "Primer día en que se reparten turnos", `<input type="date" id="st-start" name="cycle_start" required value="${esc(s.cycle_start)}">`)}
+          ${setRow("Inicio del turno de día", "El de noche parte cuando termina el de día", `<input type="time" id="st-daystart" name="day_start" required value="${esc(s.day_start || "08:00")}">`)}
+          ${setRow("Duración de cada turno", "", numInput("st-hours", "shift_hours", s.shift_hours, 'min="1" max="24" step="1"', "horas"))}
+        </div>
+        <div class="notice warn" id="st-warn" hidden>Este cambio reordena el calendario de todos desde el inicio de la planificación, y con eso los montos ganados. Los pagos ya registrados no cambian.</div>`,
+      '<button class="btn primary" type="submit">Guardar reglas</button>')}`;
+
+  saveSettingsForm($("#st-team-form", root), "Nombre del equipo guardado");
   const st = $("#settings", root);
-  if (st) {
-    const keys = ["pattern", "cycle_start", "schedule_mode", "day_slots", "night_slots", "rest_after_night"];
-    const initial = Object.fromEntries(keys.map((k) => [k, String(formData(st)[k]).toUpperCase()]));
-    const warn = () => {
-      const now = formData(st);
-      $("#st-warn", root).hidden = keys.every((k) => String(now[k]).toUpperCase() === initial[k]);
-      $$("[data-mode]", root).forEach((el) => (el.hidden = el.dataset.mode !== now.schedule_mode));
-    };
-    st.addEventListener("input", warn);
-    st.addEventListener("change", warn);
-    $$("[data-preset]", root).forEach((b) => (b.onclick = () => { st.elements.pattern.value = b.dataset.preset; warn(); }));
-    st.addEventListener("submit", (e) => {
-      e.preventDefault();
-      submitting(st, async () => { await api("PUT", "/api/settings", formData(st)); await loadData(); renderShell(); toast("Parámetros guardados"); });
-    });
-  }
+  const keys = ["pattern", "cycle_start", "schedule_mode", "day_slots", "night_slots", "rest_after_night"];
+  const initial = Object.fromEntries(keys.map((k) => [k, String(formData(st)[k]).toUpperCase()]));
+  const warn = () => {
+    const now = formData(st);
+    $("#st-warn", root).hidden = keys.every((k) => String(now[k]).toUpperCase() === initial[k]);
+    $$("[data-mode]", root).forEach((el) => (el.hidden = el.dataset.mode !== now.schedule_mode));
+  };
+  st.addEventListener("input", warn);
+  st.addEventListener("change", warn);
+  $$("[data-preset]", root).forEach((b) => (b.onclick = () => { st.elements.pattern.value = b.dataset.preset; warn(); }));
+  saveSettingsForm(st, "Reglas guardadas");
+}
+
+function ajRemuneraciones(root) {
+  const s = state.data.settings;
+  root.innerHTML = card("st-pay", "Cálculo de remuneraciones", "Valores que usa la app para estimar el bruto y el líquido de cada integrante. Los valores de turno de cada persona se definen en Equipo.",
+    `<div class="set-list">
+      ${setRow("Retención de honorarios", "2026: 15,25 % · 2027: 16 % · 2028: 17 %", numInput("st-ret", "retencion_pct", s.retencion_pct, 'step="0.01" min="0" max="40"', "%"))}
+      ${setRow("Valor de la UTM", 'Para el impuesto único de quienes tienen contrato. Actualízalo cada mes en <a href="https://www.sii.cl/valores_y_fechas/utm/utm2026.htm" target="_blank" rel="noopener">sii.cl</a>.', numInput("st-utm", "utm", s.utm, 'min="0" step="1"', "$"))}
+      ${setRow("Recargo por trabajar un feriado", "Se suma al valor del turno", numInput("st-hol", "holiday_pct", s.holiday_pct, 'min="0" max="300" step="1"', "%"))}
+      ${setRow("Domingos con recargo", "Pagar los domingos igual que un feriado", `<label class="switch"><input type="checkbox" id="st-sun" name="sunday_is_holiday" ${s.sunday_is_holiday === "1" ? "checked" : ""}><span>${s.sunday_is_holiday === "1" ? "Sí" : "No"}</span></label>`)}
+    </div>`,
+    '<button class="btn primary" type="submit">Guardar</button>');
+  const f = $("#st-pay", root);
+  const sun = $("#st-sun", root);
+  sun.onchange = () => { sun.nextElementSibling.textContent = sun.checked ? "Sí" : "No"; };
+  saveSettingsForm(f, "Remuneraciones guardadas");
+}
+
+function ajFeriados(root) {
+  let days = String(state.data.settings.holidays || "").split(/\s+/).filter(Boolean);
+  const today = todayStr();
+  root.innerHTML = card("st-hols", "Feriados", "Los turnos en estas fechas se pagan con el recargo de feriado y se marcan en el calendario. Vienen cargados los de Chile 2026–2027.",
+    `<div class="hol-add">
+        <input type="date" id="hol-new" aria-label="Fecha del feriado">
+        <button type="button" class="btn" id="hol-add">Agregar feriado</button>
+      </div>
+      <div id="hol-list" class="form"></div>
+      <input type="hidden" name="holidays">`,
+    '<button class="btn primary" type="submit">Guardar feriados</button>');
+  const f = $("#st-hols", root);
+  const draw = () => {
+    days = [...new Set(days)].sort();
+    f.elements.holidays.value = days.join("\n");
+    const years = [...new Set(days.map((d) => d.slice(0, 4)))];
+    $("#hol-list", root).innerHTML = years.length ? years.map((y) => `
+      <div class="hol-year"><h3>${y}</h3><div class="hol-list">${days.filter((d) => d.startsWith(y)).map((d) =>
+        `<span class="hol-chip ${d < today ? "past" : ""}">${esc(fmtDay(dayNum(d), { dow: true }))}<button type="button" data-rm="${d}" aria-label="Quitar ${esc(fmtDay(dayNum(d), { year: true }))}">${ICON.close}</button></span>`).join("")}</div></div>`).join("")
+      : '<p class="empty">No hay feriados cargados.</p>';
+    $$("[data-rm]", root).forEach((b) => (b.onclick = () => { days = days.filter((d) => d !== b.dataset.rm); draw(); }));
+  };
+  $("#hol-add", root).onclick = () => {
+    const v = $("#hol-new", root).value;
+    if (!v) { $("#hol-new", root).focus(); return; }
+    days.push(v); $("#hol-new", root).value = ""; draw();
+  };
+  draw();
+  saveSettingsForm(f, "Feriados guardados");
 }
 
 // ---------- Inicio ----------
