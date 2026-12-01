@@ -6,8 +6,9 @@ Sistema de **4to turno**: calendario rotativo justo, cálculo de remuneraciones 
 
 ## Qué hace
 
+- **Varios equipos:** cualquiera crea su equipo desde «Crear un equipo» en el ingreso y queda como administrador. Cada equipo tiene sus integrantes, parámetros y pagos, aislados de los demás, y puede tener varios administradores (rol en Equipo → Editar integrante).
 - **Equipo:** el administrador agrega integrantes con usuario y contraseña temporal, valor del turno de día y de noche, y fecha de ingreso.
-- **Calendario automático:** todos siguen el mismo patrón (ej. `DDNNLLLL`) y parten desfasados en partes iguales del ciclo (`desfase = round(i × largo / N)`), así todos hacen la misma cantidad de días, noches y libres. Muestra la cobertura por día y avisa si hay días sin cubrir. Los cambios puntuales de turno se registran tocando la celda.
+- **Calendario automático por reglas:** cubre todos los turnos de día y de noche, da descanso después de una noche y reparte parejo. También existe el modo de patrón fijo (ej. `DDNNLLLL`). Los cambios puntuales de turno se registran tocando la celda, y la app avisa si rompen el descanso.
 - **Remuneraciones por período** (día, semana, quincena, mes, año):
   - Honorarios: bruto − retención (15,25 % en 2026, configurable).
   - Contrato: bruto − AFP − salud − seguro de cesantía (0,6 % si es indefinido) − impuesto único de segunda categoría (tabla en UTM). Los descuentos se calculan sobre el mes completo y se prorratean.
@@ -38,7 +39,9 @@ npx wrangler login
 npm run deploy
 ```
 
-Si cambia `schema.sql`, aplícalo antes con `npm run db:remote`.
+`schema.sql` crea una base nueva. Para una base existente, los cambios van en `migrations/` y se corren una sola vez con `npx wrangler d1 execute nevalia-turnos --remote --file migrations/<archivo>.sql` (antes, un respaldo: `npx wrangler d1 export nevalia-turnos --remote --output backups/<fecha>.sql`).
+
+El diseño sigue el brandbook de la plataforma Nevalia (`telemed-webapp/docs/BRANDBOOK.md`).
 
 ## Notas
 
