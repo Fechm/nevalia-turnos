@@ -2,6 +2,9 @@
 main = "src/worker.js"
 compatibility_date = "2025-06-01"
 
+# Dominio propio (la zona nevalia.cl está en esta cuenta de Cloudflare)
+routes = [{ pattern = "turnos.nevalia.cl", custom_domain = true }]
+
 # Archivos estáticos (la app PWA). Las rutas /api/* las atiende el Worker.
 [assets]
 directory = "public"

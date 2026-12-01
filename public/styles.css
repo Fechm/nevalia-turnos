@@ -1,27 +1,29 @@
-/* Cuarto Turno — layout: app móvil primero, barra inferior en teléfono y lateral en escritorio */
+/* Nevalia Turnos — paleta del brandbook de Nevalia. App móvil primero: barra inferior en teléfono y lateral en escritorio */
 :root {
-  --bg: #f3f4f8;
+  --bg: #F5F7FA;          /* brand-surface */
   --surface: #ffffff;
-  --surface-2: #f8f9fc;
-  --fg: #161a26;
-  --muted: #5b6377;
-  --line: #e0e3ec;
-  --accent: #2f3a9e;
+  --surface-2: #F5F7FA;
+  --fg: #0D2B45;          /* brand-navy: tinta principal */
+  --muted: #5A7391;       /* brand-navy-soft */
+  --line: #D3DCE6;        /* n-200 */
+  --accent: #0D2B45;      /* acción primaria en navy */
   --accent-fg: #ffffff;
-  --accent-soft: #e6e8f8;
-  --day: #9a6a00;
-  --day-bg: #fcefc7;
-  --night: #3a3f9a;
-  --night-bg: #dfe2fb;
-  --free: #7a8294;
-  --free-bg: #eceef3;
-  --good: #1b7348;
-  --good-bg: #dcf3e7;
-  --warn: #a4501a;
-  --warn-bg: #fbe8da;
-  --danger: #b42323;
-  --shadow: 0 1px 2px rgba(22, 26, 38, .06), 0 4px 16px rgba(22, 26, 38, .05);
-  --font-display: "Archivo", "Inter", system-ui, sans-serif;
+  --accent-soft: #E6F4F1; /* brand-mint */
+  --link: #07806F;        /* turquesa como texto */
+  --brand-teal: #0BB39E;  /* turquesa de relleno, nunca texto */
+  --day: #9A5A0A;         /* accent-amber-strong */
+  --day-bg: #FEF3E2;
+  --night: #1E40AF;       /* info-strong */
+  --night-bg: #EFF6FF;
+  --free: #8497AF;
+  --free-bg: #E8EDF3;
+  --good: #15803D;
+  --good-bg: #ECFDF5;
+  --warn: #92400E;
+  --warn-bg: #FEF3C7;
+  --danger: #991B1B;
+  --shadow: 0 1px 2px rgba(13, 43, 69, .06), 0 4px 16px rgba(13, 43, 69, .05);
+  --font-display: "Manrope", "Inter", system-ui, sans-serif;
   --font-body: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --radius: 12px;
   --nav-h: 64px;
@@ -29,21 +31,23 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0e1119;
-    --surface: #161a25;
-    --surface-2: #1b2030;
-    --fg: #e8ebf3;
-    --muted: #9aa2b6;
-    --line: #2a3042;
-    --accent: #9aa4ff;
-    --accent-fg: #10132a;
-    --accent-soft: #252a4d;
-    --day: #f3c250;
-    --day-bg: #3a2c0b;
-    --night: #b4baff;
-    --night-bg: #262a55;
-    --free: #8890a3;
-    --free-bg: #1f2433;
+    --bg: #081a2b;
+    --surface: #0D2B45;
+    --surface-2: #11324f;
+    --fg: #E8EDF3;
+    --muted: #B0BFD0;
+    --line: #203247;
+    --accent: #0BB39E;
+    --accent-fg: #051D3E;
+    --accent-soft: #0f3d45;
+    --link: #3fd6c2;
+    --brand-teal: #0BB39E;
+    --day: #f3c26a;
+    --day-bg: #3a2a10;
+    --night: #93b4ff;
+    --night-bg: #1b2f5c;
+    --free: #8497AF;
+    --free-bg: #17304a;
     --good: #5fd69b;
     --good-bg: #13362a;
     --warn: #f4a46b;
@@ -69,7 +73,7 @@ h2 { font-size: 1.15rem; font-weight: 700; }
 h3 { font-size: .95rem; font-weight: 700; }
 p { margin: 0; }
 button, input, select, textarea { font: inherit; color: inherit; }
-a { color: var(--accent); }
+a { color: var(--link); }
 [hidden] { display: none !important; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
@@ -94,7 +98,7 @@ a { color: var(--accent); }
   gap: 18px;
 }
 .brand { display: flex; align-items: center; gap: 12px; }
-.brand img { width: 40px; height: 40px; border-radius: 10px; }
+.brand img { width: 40px; height: 40px; object-fit: contain; }
 .brand-name { font-family: var(--font-display); font-weight: 800; font-size: 1.1rem; }
 .brand-sub { color: var(--muted); font-size: .85rem; }
 
@@ -107,7 +111,7 @@ a { color: var(--accent); }
   padding: calc(env(safe-area-inset-top) + 10px) max(16px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left));
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
 }
-.topbar .brand img { width: 32px; height: 32px; border-radius: 8px; }
+.topbar .brand img { width: 30px; height: 30px; }
 .topbar .brand { min-width: 0; }
 .topbar .brand-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 480px) { .topbar .who > span { display: none; } }

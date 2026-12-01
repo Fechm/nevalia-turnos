@@ -1,4 +1,4 @@
-// Cuarto Turno — API (Cloudflare Worker + D1)
+// Nevalia Turnos — API (Cloudflare Worker + D1)
 // Los archivos estáticos de /public los sirve Cloudflare; aquí sólo llegan /api/*.
 
 const SESSION_COOKIE = "ct_session";
@@ -6,7 +6,7 @@ const SESSION_DAYS = 30;
 const PBKDF2_ITERATIONS = 100000; // máximo permitido en Workers
 
 export const DEFAULT_SETTINGS = {
-  team_name: "Cuarto Turno",
+  team_name: "Nevalia Turnos",
   pattern: "DDNNLLLL",          // D = día, N = noche, L = libre
   cycle_start: "2026-01-01",    // día 0 del ciclo
   shift_hours: "12",

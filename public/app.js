@@ -142,8 +142,8 @@ function render() {
 }
 
 const BRAND = (sub) => `
-  <div class="brand"><img src="/icons/icon.svg" alt="">
-    <div><div class="brand-name">${esc(state.data?.settings.team_name || "Cuarto Turno")}</div>
+  <div class="brand"><img src="/icons/simbolo.png" alt="Nevalia">
+    <div><div class="brand-name">Nevalia Turnos</div>
     <div class="brand-sub">${esc(sub)}</div></div></div>`;
 
 // ---------- Ingreso ----------
@@ -223,7 +223,7 @@ function renderShell() {
   app.innerHTML = `
   <div class="shell">
     <header class="topbar">
-      <div class="brand"><img src="/icons/icon.svg" alt=""><div class="brand-name">${esc(state.data.settings.team_name)}</div></div>
+      <div class="brand"><img src="/icons/simbolo.png" alt="Nevalia"><div class="brand-name">${esc(state.data.settings.team_name)}</div></div>
       <div class="who"><span>${esc(state.data.me.name)}${admin ? ' <span class="tag">Admin</span>' : ""}</span>
       <button class="btn sm" id="logout">Salir</button></div>
     </header>
