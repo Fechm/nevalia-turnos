@@ -92,13 +92,45 @@ export function scheduleGaps(ctx, from, to) {
   return out;
 }
 
+// Reglas que rompería asignar `shift` a `user` el día n (para avisar en cambios manuales).
+export function ruleIssues(user, n, shift, ctx) {
+  const out = [];
+  if (shift !== "D" && shift !== "N") return out;
+  for (let k = 1; k <= ctx.restAfterNight; k++) {
+    if (shiftOf(user, n - k, ctx).shift === "N") {
+      out.push(`Hizo noche el ${fmtDay(n - k, { dow: true })} y ese turno termina a la mañana siguiente: le corresponde descanso.`);
+      break;
+    }
+  }
+  if (shift === "N") {
+    const next = ctx.overrides.get(`${user.id}|${dayStr(n + 1)}`);
+    if (next && (next.shift === "D" || next.shift === "N"))
+      out.push(`Ya tiene asignado ${SHIFT_LABEL[next.shift].toLowerCase()} el ${fmtDay(n + 1, { dow: true })}, sin descanso después de la noche.`);
+  }
+  let run = 0;
+  for (let k = 1; k <= 7; k++) { const s = shiftOf(user, n - k, ctx).shift; if (s === "D" || s === "N") run++; else break; }
+  if (run >= 2) out.push(`Quedaría con ${run + 1} días seguidos trabajando.`);
+  return out;
+}
+
+// ¿El turno de este día rompe el descanso después de una noche?
+export function breaksRest(user, n, ctx) {
+  const s = shiftOf(user, n, ctx).shift;
+  if (s !== "D" && s !== "N") return false;
+  for (let k = 1; k <= ctx.restAfterNight; k++) if (shiftOf(user, n - k, ctx).shift === "N") return true;
+  return false;
+}
+
 // ---------- Generador por reglas ----------
 // Cada día se cubren `daySlots` turnos de día y `nightSlots` de noche. Reglas:
 //  1. Un solo turno por persona al día (nunca día y noche seguidos).
 //  2. Quien hizo noche descansa los `restAfterNight` días siguientes
 //     (la noche termina a la mañana siguiente, así no encadena dos turnos).
-//  3. Reparto justo: el día va a quien lleva menos turnos; la noche, a quien lleva
-//     menos noches. Empates: quien no trabajó ayer, y luego el orden de la lista.
+//  3. Ritmo antes que compensación: la noche va a quien hizo día ayer (día → noche → libre)
+//     y el día a quien viene descansado. Así, después de un cambio manual el calendario
+//     vuelve solo al ritmo en uno o dos días, en vez de cargarle días seguidos a alguien
+//     para "emparejar" la cuenta.
+//  4. Empates: menos turnos (o menos noches) en total, luego el orden de la lista.
 // Los cambios puntuales se respetan y el resto del calendario se reacomoda a partir de ellos.
 // Se calcula de forma determinista desde el inicio, así todos ven el mismo calendario.
 function ensureSchedule(ctx, upTo) {
@@ -122,7 +154,7 @@ function ensureSchedule(ctx, upTo) {
     if (fresh.length) {
       const known = present.filter((u) => S.st.has(u.id)).map((u) => S.st.get(u.id));
       const avg = (k) => (known.length ? Math.floor(known.reduce((a, s) => a + s[k], 0) / known.length) : 0);
-      for (const u of fresh) S.st.set(u.id, { days: avg("days"), nights: avg("nights"), total: avg("total"), lastWork: -Infinity, lastNight: -Infinity });
+      for (const u of fresh) S.st.set(u.id, { days: avg("days"), nights: avg("nights"), total: avg("total"), lastWork: -Infinity, lastNight: -Infinity, lastDay: -Infinity, streak: 0 });
     }
 
     const assigned = new Map();
@@ -139,17 +171,26 @@ function ensureSchedule(ctx, upTo) {
     };
     let pool = present.filter((u) => !assigned.has(u.id) && rested(u));
     const workedYesterday = (u) => (S.st.get(u.id).lastWork === n - 1 ? 1 : 0);
+    const notDayYesterday = (u) => (S.st.get(u.id).lastDay === n - 1 ? 0 : 1);
+    const streak = (u) => (S.st.get(u.id).lastWork === n - 1 ? S.st.get(u.id).streak : 0);
     const by = (...keys) => (a, b) => {
       for (const k of keys) { const d = k(a) - k(b); if (d) return d; }
       return idx.get(a.id) - idx.get(b.id);
     };
     const st = (k) => (u) => S.st.get(u.id)[k];
 
-    const takeD = pool.slice().sort(by(st("total"), st("days"), workedYesterday)).slice(0, Math.max(0, needD));
+    // 1) La noche va primero a quien hizo día ayer: mantiene el ritmo día → noche → libre.
+    const rhythmN = pool.filter((u) => !notDayYesterday(u)).sort(by(streak, st("nights"), st("total"))).slice(0, Math.max(0, needN));
+    for (const u of rhythmN) assigned.set(u.id, "N");
+    pool = pool.filter((u) => !assigned.has(u.id));
+    // 2) El día, a quien viene descansado; si nadie lo está, a quien lleve menos días seguidos.
+    const takeD = pool.slice().sort(by(workedYesterday, streak, st("total"), st("days"))).slice(0, Math.max(0, needD));
     for (const u of takeD) assigned.set(u.id, "D");
     pool = pool.filter((u) => !assigned.has(u.id));
-    const takeN = pool.slice().sort(by(st("nights"), st("total"), workedYesterday)).slice(0, Math.max(0, needN));
-    for (const u of takeN) assigned.set(u.id, "N");
+    // 3) Las noches que falten, a quien lleve menos noches.
+    const restN = pool.slice().sort(by(streak, st("nights"), st("total"))).slice(0, Math.max(0, needN - rhythmN.length));
+    for (const u of restN) assigned.set(u.id, "N");
+    const takeN = [...rhythmN, ...restN];
 
     const missD = Math.max(0, needD - takeD.length), missN = Math.max(0, needN - takeN.length);
     if (missD || missN) S.gaps.set(n, { D: missD, N: missN });
@@ -160,9 +201,10 @@ function ensureSchedule(ctx, upTo) {
     for (const [id, sh] of day) {
       const s = S.st.get(id);
       if (!s || sh === "L") continue;
+      s.streak = s.lastWork === n - 1 ? s.streak + 1 : 1;
       s.total++;
       s.lastWork = n;
-      if (sh === "D") s.days++;
+      if (sh === "D") { s.days++; s.lastDay = n; }
       else { s.nights++; s.lastNight = n; }
     }
     S.days.set(n, day);

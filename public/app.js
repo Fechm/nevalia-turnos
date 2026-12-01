@@ -1,7 +1,7 @@
 import {
   SHIFT_LABEL, AFPS, dayNum, dayStr, weekday, todayStr, daysInMonth, makeContext, shiftOf, plannedShift,
   isHoliday, periodSummary, periodRange, shiftPeriod, periodLabel, PERIODS, fmtDay, monthName, dowShort, clp,
-  monthlyDeductions, grossByDay, scheduleGaps,
+  monthlyDeductions, grossByDay, scheduleGaps, ruleIssues, breaksRest,
 } from "./calc.js";
 
 // ---------- Utilidades ----------
@@ -464,6 +464,7 @@ function teamCalendar(first, last) {
   const short = (n, have, need) => need > 0 && have < need && (!auto || n >= ctx.cycleStart);
   const stats = people.map((u) => ({ u, g: grossByDay(u, first, last, ctx) }));
   const hasGap = cover.some((c, i) => short(days[i], c.d, needD) || short(days[i], c.n, needN));
+  const badCells = people.flatMap((u) => days.filter((n) => breaksRest(u, n, ctx)).map((n) => `${u.name} el ${fmtDay(n)}`));
 
   return `
   <section class="panel">
@@ -474,13 +475,15 @@ function teamCalendar(first, last) {
       <thead><tr><th class="name">Persona</th>${days.map((n) => `<th class="${isHoliday(n, ctx) ? "hol" : ""} ${n === t0 ? "today" : ""}">${esc(dowShort(weekday(n)).slice(0, 2))}<br>${Number(dayStr(n).slice(8))}</th>`).join("")}</tr></thead>
       <tbody>${people.map((u) => `<tr><td class="name" title="${esc(u.name)}">${esc(u.name)}</td>${days.map((n) => {
         const { shift, override } = shiftOf(u, n, ctx);
-        return `<td><button type="button" class="${shift || "none"} ${override ? "ov" : ""}" ${admin ? `data-ov="${u.id}|${n}"` : "tabindex='-1'"} aria-label="${esc(u.name)} ${esc(fmtDay(n))}: ${shift ? SHIFT_LABEL[shift] : "sin turno"}">${shift || "·"}</button></td>`;
+        const bad = breaksRest(u, n, ctx);
+        return `<td><button type="button" class="${shift || "none"} ${override ? "ov" : ""} ${bad ? "bad" : ""}" ${admin ? `data-ov="${u.id}|${n}"` : "tabindex='-1'"} aria-label="${esc(u.name)} ${esc(fmtDay(n))}: ${shift ? SHIFT_LABEL[shift] : "sin turno"}${bad ? ", sin descanso después de noche" : ""}" ${bad ? 'title="Sin descanso después de una noche"' : ""}>${shift || "·"}</button></td>`;
       }).join("")}</tr>`).join("")}</tbody>
       <tfoot>
         ${needD ? `<tr><td class="name">En turno día</td>${cover.map((c, i) => `<td class="${short(days[i], c.d, needD) ? "gap" : ""}">${c.d}</td>`).join("")}</tr>` : ""}
         ${needN ? `<tr><td class="name">En turno noche</td>${cover.map((c, i) => `<td class="${short(days[i], c.n, needN) ? "gap" : ""}">${c.n}</td>`).join("")}</tr>` : ""}
       </tfoot>
     </table></div>
+    ${badCells.length ? `<div class="notice warn">Turnos sin descanso después de una noche (borde rojo): ${esc(badCells.join(", "))}. ${admin ? "Tócalos para revisar quién más puede cubrir." : ""}</div>` : ""}
     ${hasGap ? `<div class="notice warn">Hay turnos sin cubrir (marcados en rojo). ${auto
       ? "Nadie más está disponible ese día sin romper el descanso después de la noche. Asigna el turno a mano tocando la celda o agrega a otra persona."
       : "Revisa el patrón o los cambios de turno."}</div>` : ""}
@@ -858,18 +861,31 @@ function openOverrideDialog(userId, n) {
         ? (cur.override ? "Este día tiene un cambio manual." : `Según el reparto automático: ${planned ? SHIFT_LABEL[planned] : "sin turno"}.`) + " Desde este día el resto del calendario se reacomoda solo, respetando el descanso."
         : `Según el patrón le toca: ${planned ? SHIFT_LABEL[planned] : "sin turno"}`}</span></p>
       <div class="seg" role="radiogroup">
-        ${[["", "Según patrón"], ["D", "Día"], ["N", "Noche"], ["L", "Libre"]].map(([v, l]) =>
+        ${[["", ctx.mode === "auto" ? "Automático" : "Según patrón"], ["D", "Día"], ["N", "Noche"], ["L", "Libre"]].map(([v, l]) =>
           `<button type="button" data-shift="${v}" aria-pressed="${(cur.override ? cur.override.shift : "") === v}">${l}</button>`).join("")}
       </div>
-      <label class="field"><span>Motivo (opcional)</span><input type="text" id="ov-note" name="note" maxlength="120" value="${esc(cur.override?.note || "")}" placeholder="Ej: Cambio con Juan, licencia, reemplazo"></label>
+      <div id="ov-issues"></div>
+      ${coverHelp(u, n)}
+      <label class="field"><span>Motivo (opcional)</span><input type="text" id="ov-note" name="note" maxlength="120" value="${esc(cur.override?.note || "")}" placeholder="Ej: Licencia médica, cambio con Carlos"></label>
       <p class="error" role="alert"></p>
-      <div class="dlg-foot"><button type="button" class="btn" data-close>Cancelar</button><button type="submit" class="btn primary">Guardar</button></div>
+      <div class="dlg-foot"><button type="button" class="btn" data-close>Cancelar</button><button type="submit" class="btn primary" id="ov-save">Guardar</button></div>
     </form>`);
   const f = $("#ov-form", dlg);
   let chosen = cur.override ? cur.override.shift : "";
+  const showIssues = () => {
+    const issues = ruleIssues(u, n, chosen, ctx);
+    $("#ov-issues", dlg).innerHTML = issues.length
+      ? `<div class="notice warn small"><b>Este cambio rompe las reglas de descanso:</b><ul style="margin:4px 0 0;padding-left:18px">${issues.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>Puedes guardarlo igual si no hay otra opción; quedará marcado en rojo en el calendario.</div>`
+      : chosen === "L" && (planned === "D" || planned === "N")
+        ? `<div class="notice small">El ${planned === "D" ? "turno de día" : "turno de noche"} se reasigna solo a alguien disponible que no rompa el descanso. Si no hay nadie, quedará sin cubrir y marcado en rojo para que decidas.</div>`
+        : "";
+    $("#ov-save", dlg).textContent = issues.length ? "Guardar igual" : "Guardar";
+  };
+  showIssues();
   $$("[data-shift]", dlg).forEach((b) => (b.onclick = () => {
     chosen = b.dataset.shift;
     $$("[data-shift]", dlg).forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    showIssues();
   }));
   f.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -878,6 +894,28 @@ function openOverrideDialog(userId, n) {
       await loadData(); dlg.close(); renderShell(); toast("Turno actualizado");
     });
   });
+}
+
+// Quiénes del equipo están ese día y si podrían tomar un turno sin romper el descanso.
+function coverHelp(u, n) {
+  const ctx = state.data.ctx;
+  const others = state.data.team.filter((x) => x.active && x.in_rotation && x.id !== u.id);
+  if (!others.length) return "";
+  const rows = others.map((x) => {
+    const { shift: s, override } = shiftOf(x, n, ctx);
+    const can = (sh) => !ruleIssues(x, n, sh, ctx).length;
+    const state_ = s === "D" ? "de día" : s === "N" ? "de noche" : "libre";
+    let right = "";
+    if (s !== "D" && s !== "N") {
+      if (override) right = `<span class="muted">libre por cambio manual${override.note ? ": " + esc(override.note) : ""}</span>`;
+      else {
+        const opts = [can("D") && "día", can("N") && "noche"].filter(Boolean).join(" o ");
+        right = opts ? `<span>puede cubrir ${opts}</span>` : '<span class="muted">debe descansar</span>';
+      }
+    }
+    return `<div><span>${esc(x.name)} <span class="muted">· ${state_}</span></span>${right}</div>`;
+  }).join("");
+  return `<div class="field"><span>El resto del equipo ese día</span><div class="lines small">${rows}</div></div>`;
 }
 
 // ---------- Ajustes ----------

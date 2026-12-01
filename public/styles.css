@@ -308,6 +308,7 @@ tfoot td { font-weight: 700; background: var(--surface-2); }
 .team-grid td button.N { background: var(--night-bg); color: var(--night); }
 .team-grid td button.L { background: transparent; color: var(--free); }
 .team-grid td button.none { background: transparent; color: var(--line); }
+.team-grid td button.bad { box-shadow: inset 0 0 0 2px var(--danger); }
 .team-grid td button.ov::after { content: ""; position: absolute; top: 2px; right: 2px; width: 5px; height: 5px; border-radius: 50%; background: var(--warn); }
 .team-grid tfoot td { font-size: .7rem; color: var(--muted); font-weight: 600; }
 .team-grid tfoot td.gap { color: var(--danger); }

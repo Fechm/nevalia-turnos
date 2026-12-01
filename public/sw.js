@@ -1,6 +1,6 @@
 // Service worker: guarda la interfaz para que abra rápido (y sin señal muestre la app).
 // Los datos (/api) siempre se piden a la red.
-const VERSION = "v4";
+const VERSION = "v5";
 const SHELL = ["/", "/index.html", "/app.js", "/calc.js", "/styles.css", "/manifest.webmanifest", "/icons/simbolo.png", "/icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {
