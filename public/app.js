@@ -431,6 +431,8 @@ function viewCalendario(root) {
 
   bindPersonPicker(root, "cal-person");
   $$("[data-cmode]", root).forEach((b) => (b.onclick = () => { state.cal.mode = b.dataset.cmode; renderShell(); }));
+  const pt = $("#print-team", root);
+  if (pt) pt.onclick = () => printTeamCalendar(first, last);
   $$("[data-cnav]", root).forEach((b) => (b.onclick = () => {
     const d = Number(b.dataset.cnav);
     state.cal.anchor = d === 0 ? TODAY() : d > 0 ? last + 1 : first - 1;
@@ -465,7 +467,9 @@ function teamCalendar(first, last) {
 
   return `
   <section class="panel">
-    <div class="panel-head"><h2>Turnos del equipo</h2>${admin ? '<span class="muted small">Toca una celda para registrar un cambio de turno</span>' : ""}</div>
+    <div class="panel-head"><h2>Turnos del equipo</h2>
+      <div class="row">${admin ? '<span class="muted small">Toca una celda para registrar un cambio de turno</span>' : ""}
+      <button type="button" class="btn sm primary" id="print-team">Descargar PDF</button></div></div>
     <div class="scroll-x"><table class="team-grid ${admin ? "editable" : ""}">
       <thead><tr><th class="name">Persona</th>${days.map((n) => `<th class="${isHoliday(n, ctx) ? "hol" : ""} ${n === t0 ? "today" : ""}">${esc(dowShort(weekday(n)).slice(0, 2))}<br>${Number(dayStr(n).slice(8))}</th>`).join("")}</tr></thead>
       <tbody>${people.map((u) => `<tr><td class="name" title="${esc(u.name)}">${esc(u.name)}</td>${days.map((n) => {
@@ -488,6 +492,78 @@ function teamCalendar(first, last) {
       <tbody>${stats.map(({ u, g }) => `<tr><td>${esc(u.name)}</td><td class="num">${g.countD}</td><td class="num">${g.countN}</td><td class="num">${g.countHoliday}</td><td class="num"><b>${g.countD + g.countN}</b></td></tr>`).join("")}</tbody>
     </table></div>
   </section>`;
+}
+
+// ---------- PDF / impresión del calendario de equipo ----------
+// Arma una hoja A4 horizontal y abre el diálogo de impresión, donde se elige
+// "Guardar como PDF" o una impresora. El nombre del archivo sale del título del documento.
+function printTeamCalendar(first, last) {
+  const ctx = state.data.ctx;
+  const s = state.data.settings;
+  const a = dayStr(first);
+  const y = a.slice(0, 4), m = Number(a.slice(5, 7));
+  const people = state.data.team.filter((u) => u.active && (u.in_rotation || state.data.overrides.some((o) => o.user_id === u.id && dayNum(o.day) >= first && dayNum(o.day) <= last)));
+  const days = [];
+  for (let n = first; n <= last; n++) days.push(n);
+  const auto = ctx.mode === "auto";
+  const needD = auto ? ctx.daySlots : 1, needN = auto ? ctx.nightSlots : 1;
+  let anyOverride = false;
+
+  const rows = people.map((u) => {
+    const g = grossByDay(u, first, last, ctx);
+    const cells = days.map((n) => {
+      const { shift, override } = shiftOf(u, n, ctx);
+      if (override) anyOverride = true;
+      const wk = weekday(n) >= 5 ? " wk" : "";
+      return `<td class="c ${shift || "x"}${wk}">${shift || ""}${override ? "<i>*</i>" : ""}</td>`;
+    }).join("");
+    return `<tr><th class="who">${esc(u.name)}</th>${cells}<td class="t">${g.countD}</td><td class="t">${g.countN}</td><td class="t b">${g.countD + g.countN}</td></tr>`;
+  }).join("");
+
+  const cover = (kind, need) => days.map((n) => {
+    const c = people.filter((u) => shiftOf(u, n, ctx).shift === kind).length;
+    const gap = need > 0 && c < need && (!auto || n >= ctx.cycleStart);
+    return `<td class="cv${gap ? " gap" : ""}">${c}</td>`;
+  }).join("");
+
+  const area = document.createElement("div");
+  area.id = "print-area";
+  area.innerHTML = `
+    <header class="p-head">
+      <div class="p-brand"><img src="/icons/simbolo.png" alt="Nevalia"><div><div class="p-app">Nevalia Turnos</div><div class="p-team">${esc(s.team_name)}</div></div></div>
+      <div class="p-title"><h1>Turnos de ${esc(monthName(m))} de ${y}</h1><p>${esc(hoursLabel())}</p></div>
+    </header>
+    <table class="p-grid">
+      <thead><tr><th class="who">Persona</th>${days.map((n) => `<th class="${isHoliday(n, ctx) ? "hol" : ""}${weekday(n) >= 5 ? " wk" : ""}">${esc(dowShort(weekday(n)).slice(0, 2))}<b>${Number(dayStr(n).slice(8))}</b></th>`).join("")}
+        <th class="t">Días</th><th class="t">Noches</th><th class="t">Total</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="${days.length + 4}">No hay personas en la rotación.</td></tr>`}</tbody>
+      <tfoot>
+        ${needD ? `<tr><th class="who">En turno día</th>${cover("D", needD)}<td colspan="3"></td></tr>` : ""}
+        ${needN ? `<tr><th class="who">En turno noche</th>${cover("N", needN)}<td colspan="3"></td></tr>` : ""}
+      </tfoot>
+    </table>
+    <footer class="p-foot">
+      <div class="p-legend"><span><i class="sw D">D</i> Día</span><span><i class="sw N">N</i> Noche</span><span><i class="sw L">L</i> Libre</span>
+        <span><b class="hol">12</b> Feriado</span>${anyOverride ? "<span><b>*</b> Cambio de turno</span>" : ""}</div>
+      <div>Generado el ${esc(fmtDay(TODAY(), { year: true }))} · ${esc(location.host)}</div>
+    </footer>`;
+
+  document.getElementById("print-area")?.remove();
+  document.body.appendChild(area);
+  const prevTitle = document.title;
+  document.title = `Turnos ${monthName(m)} ${y} - ${s.team_name}`;
+  document.documentElement.classList.add("printing");
+  const done = () => {
+    document.documentElement.classList.remove("printing");
+    document.title = prevTitle;
+    area.remove();
+    window.removeEventListener("afterprint", done);
+  };
+  window.addEventListener("afterprint", done);
+  // Espera a que cargue el logo antes de abrir el diálogo
+  const img = area.querySelector("img");
+  const go = () => setTimeout(() => window.print(), 50);
+  if (img.complete) go(); else { img.onload = go; img.onerror = go; }
 }
 
 // ---------- Pagos ----------

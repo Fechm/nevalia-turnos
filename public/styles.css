@@ -356,6 +356,62 @@ dialog .dlg-foot .left { margin-right: auto; }
 }
 #toast.err { background: var(--danger); color: #fff; }
 
+/* ---------- Hoja imprimible (PDF) ---------- */
+#print-area { display: none; }
+@page { size: A4 landscape; margin: 9mm; }
+@media print {
+  html.printing body > *:not(#print-area) { display: none !important; }
+  html.printing, html.printing body { background: #fff !important; color: #0D2B45; }
+  html.printing #print-area { display: block; }
+  #print-area {
+    font: 9pt/1.3 "Inter", system-ui, sans-serif; color: #0D2B45;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  #print-area .p-head {
+    display: flex; justify-content: space-between; align-items: flex-end; gap: 12mm;
+    padding-bottom: 3mm; margin-bottom: 4mm; border-bottom: 2px solid #0BB39E;
+  }
+  #print-area .p-brand { display: flex; align-items: center; gap: 3mm; }
+  #print-area .p-brand img { width: 12mm; height: 12mm; object-fit: contain; }
+  #print-area .p-app { font: 800 13pt "Manrope", "Inter", sans-serif; letter-spacing: -.01em; }
+  #print-area .p-team { color: #5A7391; font-size: 9pt; }
+  #print-area .p-title { text-align: right; }
+  #print-area .p-title h1 { font: 800 16pt "Manrope", "Inter", sans-serif; margin: 0; }
+  #print-area .p-title p { color: #5A7391; margin: 1mm 0 0; }
+
+  #print-area .p-grid { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  #print-area .p-grid th, #print-area .p-grid td {
+    border: 0.5pt solid #D3DCE6; text-align: center; padding: 1.2mm 0; font-size: 8pt; white-space: nowrap; background: none;
+    text-transform: none; letter-spacing: 0; color: #0D2B45;
+  }
+  #print-area .p-grid .who { width: 26mm; text-align: left; padding-left: 2mm; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+  #print-area .p-grid .t { width: 11mm; font-weight: 600; }
+  #print-area .p-grid .t.b { background: #E6F4F1; }
+  #print-area .p-grid thead th { background: #0D2B45; color: #fff; font-weight: 500; font-size: 6.5pt; line-height: 1.15; border-color: #0D2B45; }
+  #print-area .p-grid thead th b { display: block; font-size: 8.5pt; font-weight: 700; }
+  #print-area .p-grid thead th.wk { background: #203247; }
+  #print-area .p-grid thead th.hol b { color: #FCA5A5; }
+  #print-area .p-grid td.c { font-weight: 700; position: relative; height: 8mm; font-size: 9pt; }
+  #print-area .p-grid tbody .who { font-size: 9pt; }
+  #print-area .p-grid td.wk { background: #F5F7FA; }
+  #print-area .p-grid td.D { background: #FEF3E2; color: #9A5A0A; }
+  #print-area .p-grid td.N { background: #E3EBFD; color: #1E40AF; }
+  #print-area .p-grid td.L { color: #8497AF; font-weight: 500; }
+  #print-area .p-grid td.c i { font-style: normal; color: #92400E; font-size: 7pt; vertical-align: super; line-height: 0; }
+  #print-area .p-grid tbody tr { break-inside: avoid; }
+  #print-area .p-grid tfoot th, #print-area .p-grid tfoot td { color: #5A7391; font-weight: 500; font-size: 7pt; }
+  #print-area .p-grid tfoot td.gap { background: #FEE2E2; color: #991B1B; font-weight: 700; }
+
+  #print-area .p-foot { display: flex; justify-content: space-between; gap: 8mm; margin-top: 4mm; color: #5A7391; font-size: 8pt; }
+  #print-area .p-legend { display: flex; gap: 5mm; align-items: center; }
+  #print-area .p-legend span { display: inline-flex; align-items: center; gap: 1.5mm; }
+  #print-area .sw { display: inline-block; width: 5mm; text-align: center; font-style: normal; font-weight: 700; border-radius: 1mm; border: 0.5pt solid #D3DCE6; }
+  #print-area .sw.D { background: #FEF3E2; color: #9A5A0A; }
+  #print-area .sw.N { background: #E3EBFD; color: #1E40AF; }
+  #print-area .sw.L { color: #8497AF; }
+  #print-area .p-legend .hol { color: #991B1B; }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .btn, .nav a, .seg button { transition: background-color .15s, color .15s, filter .15s; }
 }
