@@ -230,7 +230,7 @@ function renderShell() {
         <div><div class="brand-name">Nevalia Turnos</div><div class="brand-sub">${esc(state.data.settings.team_name)}</div></div></a>
       <div class="who">
         <div class="who-text"><b>${esc(state.data.me.name)}</b><span>${admin ? "Administrador" : "Integrante"}</span></div>
-        <button type="button" class="help-btn" id="help" aria-label="Ver el tutorial" title="Ver el tutorial">${ICON.help}</button>
+        <button type="button" class="help-btn" id="help" aria-label="Ver el tutorial" data-tip="Ver tutorial">${ICON.help}</button>
         <span class="avatar" aria-hidden="true">${esc(initials(state.data.me.name))}</span>
         <button class="btn sm ghost" id="logout">Salir</button></div>
     </header>

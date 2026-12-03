@@ -624,3 +624,26 @@ body.tour-open { overscroll-behavior: none; }
 .help-btn:hover { background: var(--brand-mint); }
 .help-btn svg { width: 18px; height: 18px; }
 @media print { .tour { display: none !important; } }
+
+/* Tooltip propio (en vez del nativo del navegador): sólo con mouse o teclado */
+[data-tip] { position: relative; }
+[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute; top: calc(100% + 8px); left: 50%;
+  transform: translate(-50%, -4px);
+  background: var(--brand-navy); color: #fff;
+  font: 500 .78rem/1 var(--font-body); white-space: nowrap;
+  padding: 7px 10px; border-radius: 8px; box-shadow: var(--elev-3);
+  opacity: 0; pointer-events: none; z-index: 60;
+}
+[data-tip]::before {
+  content: ""; position: absolute; top: calc(100% + 3px); left: 50%;
+  transform: translate(-50%, -4px);
+  border: 5px solid transparent; border-top: 0; border-bottom-color: var(--brand-navy);
+  opacity: 0; pointer-events: none; z-index: 60;
+}
+@media (hover: hover) { [data-tip]:hover::after, [data-tip]:hover::before { opacity: 1; transform: translate(-50%, 0); } }
+[data-tip]:focus-visible::after, [data-tip]:focus-visible::before { opacity: 1; transform: translate(-50%, 0); }
+@media (prefers-reduced-motion: no-preference) {
+  [data-tip]::after, [data-tip]::before { transition: opacity .15s ease .25s, transform .15s ease .25s; }
+}
