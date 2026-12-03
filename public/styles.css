@@ -625,25 +625,22 @@ body.tour-open { overscroll-behavior: none; }
 .help-btn svg { width: 18px; height: 18px; }
 @media print { .tour { display: none !important; } }
 
-/* Tooltip propio (en vez del nativo del navegador): sólo con mouse o teclado */
-[data-tip] { position: relative; }
-[data-tip]::after {
-  content: attr(data-tip);
-  position: absolute; top: calc(100% + 8px); left: 50%;
-  transform: translate(-50%, -4px);
+/* Tooltip propio (tooltip.js), en vez del cartel gris del navegador */
+.tip {
+  position: fixed; z-index: 120; max-width: min(260px, calc(100vw - 16px));
   background: var(--brand-navy); color: #fff;
-  font: 500 .78rem/1 var(--font-body); white-space: nowrap;
-  padding: 7px 10px; border-radius: 8px; box-shadow: var(--elev-3);
-  opacity: 0; pointer-events: none; z-index: 60;
+  font: 500 .8rem/1.35 var(--font-body); text-align: center;
+  padding: 7px 11px; border-radius: 8px; box-shadow: var(--elev-3);
+  pointer-events: none; opacity: 0; transform: translateY(3px);
 }
-[data-tip]::before {
-  content: ""; position: absolute; top: calc(100% + 3px); left: 50%;
-  transform: translate(-50%, -4px);
-  border: 5px solid transparent; border-top: 0; border-bottom-color: var(--brand-navy);
-  opacity: 0; pointer-events: none; z-index: 60;
+.tip::after {
+  content: ""; position: absolute; left: var(--arrow, 50%); top: 100%;
+  transform: translateX(-50%);
+  border: 6px solid transparent; border-bottom: 0; border-top-color: var(--brand-navy);
 }
-@media (hover: hover) { [data-tip]:hover::after, [data-tip]:hover::before { opacity: 1; transform: translate(-50%, 0); } }
-[data-tip]:focus-visible::after, [data-tip]:focus-visible::before { opacity: 1; transform: translate(-50%, 0); }
-@media (prefers-reduced-motion: no-preference) {
-  [data-tip]::after, [data-tip]::before { transition: opacity .15s ease .25s, transform .15s ease .25s; }
-}
+.tip.below { transform: translateY(-3px); }
+.tip.below::after { top: auto; bottom: 100%; border: 6px solid transparent; border-top: 0; border-bottom-color: var(--brand-navy); }
+.tip.on { opacity: 1; transform: none; }
+.tip[hidden] { display: none; }
+@media (prefers-reduced-motion: no-preference) { .tip { transition: opacity .12s ease, transform .12s ease; } }
+@media print { .tip { display: none !important; } }

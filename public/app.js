@@ -5,6 +5,7 @@ import {
   parseWeek, spanHours, fmtHours, weekOf, hoursOf, weekSummary, payBasis, plannedHours, hourValue,
 } from "./calc.js";
 import { startTour, tourActive } from "./tour.js";
+import { initTooltips, hideTooltip } from "./tooltip.js";
 
 // ---------- Utilidades ----------
 const app = document.getElementById("app");
@@ -217,6 +218,7 @@ async function logout() {
 
 // ---------- Shell ----------
 function renderShell() {
+  hideTooltip();
   const admin = isAdmin();
   const tabs = [["resumen", "Resumen"], ["calendario", "Calendario"], ["pagos", "Pagos"]];
   if (admin) tabs.push(["equipo", "Equipo"]);
@@ -470,7 +472,7 @@ function viewResumen(root) {
   const upcoming = Array.from({ length: 14 }, (_, i) => t0 + i).map((n) => {
     const { shift, override } = shiftOf(u, n, ctx);
     return `<div class="u ${n === t0 ? "today" : ""}"><span>${n === t0 ? "Hoy" : esc(dowShort(weekday(n)))}</span><b>${esc(fmtDay(n))}</b>
-      <span class="chip ${shift || "none"}" title="${shift ? SHIFT_LABEL[shift] : "Sin turno"}${override ? " (cambio)" : ""}">${cellText(u, n, shift) || "·"}${shift === "T" ? " h" : ""}</span>${isHoliday(n, ctx) ? '<span class="tag warn">Feriado</span>' : ""}</div>`;
+      <span class="chip ${shift || "none"}" data-tip="${shift ? SHIFT_LABEL[shift] : "Sin turno"}${override ? " (cambio)" : ""}${override?.note ? " · " + esc(override.note) : ""}">${cellText(u, n, shift) || "·"}${shift === "T" ? " h" : ""}</span>${isHoliday(n, ctx) ? '<span class="tag warn">Feriado</span>' : ""}</div>`;
   }).join("");
 
   root.innerHTML = `
@@ -565,7 +567,7 @@ function viewCalendario(root) {
     for (let n = first; n <= last; n++) {
       const { shift, override } = shiftOf(u, n, ctx);
       const hol = isHoliday(n, ctx);
-      cells.push(`<div class="cell ${shift || ""} ${n === t0 ? "today" : ""} ${hol ? "hol" : ""}" title="${esc(fmtDay(n, { dow: true }))}${hol ? " · feriado" : ""}${override?.note ? " · " + esc(override.note) : ""}">
+      cells.push(`<div class="cell ${shift || ""} ${n === t0 ? "today" : ""} ${hol ? "hol" : ""}" data-tip="${esc(fmtDay(n, { dow: true }))}${shift ? " · " + (shift === "T" ? `${cellText(u, n, shift)} h` : SHIFT_LABEL[shift]) : ""}${hol ? " · feriado" : ""}${override ? (override.note ? " · " + esc(override.note) : " · cambio") : ""}">
         <span class="num">${Number(dayStr(n).slice(8))}</span><span class="sh">${shift === "T" ? `${cellText(u, n, shift)} h` : shift ? SHIFT_LABEL[shift] : ""}</span>${override ? `<span class="ov" aria-label="${office() ? "Cambio de horario" : "Cambio de turno"}"></span>` : ""}</div>`);
     }
     const g = grossByDay(u, first, last, ctx);
@@ -648,10 +650,10 @@ function teamCalendar(first, last) {
       <button type="button" class="btn sm primary" id="print-team">Descargar PDF</button></div></div>
     <div class="scroll-x"><table class="team-grid ${admin ? "editable" : ""}">
       <thead><tr><th class="name">Persona</th>${days.map((n) => `<th class="${isHoliday(n, ctx) ? "hol" : ""} ${n === t0 ? "today" : ""}">${esc(dowShort(weekday(n)).slice(0, 2))}<br>${Number(dayStr(n).slice(8))}</th>`).join("")}</tr></thead>
-      <tbody>${people.map((u) => `<tr><td class="name" title="${esc(u.name)}">${esc(u.name)}</td>${days.map((n) => {
+      <tbody>${people.map((u) => `<tr><td class="name" data-tip="${esc(u.name)}">${esc(u.name)}</td>${days.map((n) => {
         const { shift, override } = shiftOf(u, n, ctx);
         const bad = breaksRest(u, n, ctx);
-        return `<td><button type="button" class="${shift || "none"} ${override ? "ov" : ""} ${bad ? "bad" : ""}" ${admin ? `data-ov="${u.id}|${n}"` : "tabindex='-1'"} aria-label="${esc(u.name)} ${esc(fmtDay(n))}: ${shift === "T" ? cellText(u, n, shift) + " horas" : shift ? SHIFT_LABEL[shift] : "sin turno"}${bad ? ", sin descanso después de noche" : ""}" ${bad ? 'title="Sin descanso después de una noche"' : override?.note ? `title="${esc(override.note)}"` : ""}>${cellText(u, n, shift) || "·"}</button></td>`;
+        return `<td><button type="button" class="${shift || "none"} ${override ? "ov" : ""} ${bad ? "bad" : ""}" ${admin ? `data-ov="${u.id}|${n}"` : "tabindex='-1'"} aria-label="${esc(u.name)} ${esc(fmtDay(n))}: ${shift === "T" ? cellText(u, n, shift) + " horas" : shift ? SHIFT_LABEL[shift] : "sin turno"}${bad ? ", sin descanso después de noche" : ""}" data-tip="${esc(u.name)} · ${esc(fmtDay(n, { dow: true }))}: ${shift === "T" ? cellText(u, n, shift) + " h" : shift ? SHIFT_LABEL[shift] : "sin turno"}${bad ? " · sin descanso después de una noche" : ""}${override?.note ? " · " + esc(override.note) : ""}">${cellText(u, n, shift) || "·"}</button></td>`;
       }).join("")}</tr>`).join("")}</tbody>
       <tfoot>
         ${off ? `<tr><td class="name">Trabajando</td>${working.map((c) => `<td>${c}</td>`).join("")}</tr>` : ""}
@@ -1506,4 +1508,5 @@ function ajFeriados(root) {
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
 }
+initTooltips();
 boot();
