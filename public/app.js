@@ -2,6 +2,7 @@ import {
   SHIFT_LABEL, AFPS, dayNum, dayStr, weekday, todayStr, daysInMonth, makeContext, shiftOf, plannedShift,
   isHoliday, periodSummary, periodRange, shiftPeriod, periodLabel, PERIODS, fmtDay, monthName, dowShort, clp,
   monthlyDeductions, grossByDay, scheduleGaps, ruleIssues, breaksRest,
+  parseWeek, spanHours, fmtHours, weekOf, hoursOf, weekSummary, payBasis,
 } from "./calc.js";
 
 // ---------- Utilidades ----------
@@ -279,8 +280,67 @@ function bindPeriodBar(root) {
   }));
 }
 
+// ---------- Horario semanal (oficina) ----------
+const office = () => state.data.ctx.mode === "semanal";
+
+function rateLabel(u) {
+  const b = payBasis(u, state.data.ctx);
+  if (b === "hora") return `${clp(u.rate_hour)} por hora`;
+  if (b === "mensual") return `Sueldo ${clp(u.salary)} mensual`;
+  return `Turno día ${clp(u.rate_day)} · noche ${clp(u.rate_night)}`;
+}
+function hasRate(u) {
+  const b = payBasis(u, state.data.ctx);
+  return b === "hora" ? !!Number(u.rate_hour) : b === "mensual" ? !!Number(u.salary) : !!(Number(u.rate_day) || Number(u.rate_night));
+}
+// Lo trabajado en pocas palabras: "11 día · 9 noche" o "20 días · 160 h"
+const workLabel = (g) => office()
+  ? `${g.countWork} día${g.countWork === 1 ? "" : "s"} · ${fmtHours(g.hours)} h`
+  : `${g.countD} día · ${g.countN} noche`;
+// Lo que va en una celda del calendario: D, N, L o las horas de ese día
+const cellText = (u, n, shift) => (shift === "T" ? fmtHours(hoursOf(u, n, state.data.ctx)) : shift || "");
+const legendHTML = () => office()
+  ? '<span><i class="chip T">8</i>Horas de trabajo</span><span><i class="chip L">L</i>Libre</span>'
+  : '<span><i class="chip D">D</i>Día</span><span><i class="chip N">N</i>Noche</span><span><i class="chip L">L</i>Libre</span>';
+
+const DAY_NAMES = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
+function weekEditor(week) {
+  return `<div class="week-ed">${DAY_NAMES.map((d, i) => {
+    const on = !!week[i];
+    const [a, b] = (week[i] || "09:00-18:00").split("-");
+    return `<div class="wk-row ${on ? "" : "off"}">
+      <label class="switch"><input type="checkbox" data-on ${on ? "checked" : ""}><span>${d}</span></label>
+      <div class="wk-times"><input type="time" data-a value="${a}" aria-label="${d}: entrada"><span class="muted">a</span><input type="time" data-b value="${b}" aria-label="${d}: salida"></div>
+      <span class="wk-h"></span></div>`;
+  }).join("")}<div class="wk-total"></div></div>`;
+}
+const readWeek = (box) => $$(".wk-row", box).map((r) => ($("[data-on]", r).checked ? `${$("[data-a]", r).value}-${$("[data-b]", r).value}` : ""));
+function bindWeekEditor(box, breakMin, onChange) {
+  const upd = () => {
+    let total = 0;
+    $$(".wk-row", box).forEach((r) => {
+      const on = $("[data-on]", r).checked;
+      r.classList.toggle("off", !on);
+      $$('input[type="time"]', r).forEach((x) => (x.disabled = !on));
+      const h = on ? spanHours(`${$("[data-a]", r).value}-${$("[data-b]", r).value}`, breakMin()) : 0;
+      total += h;
+      $(".wk-h", r).textContent = on ? `${fmtHours(h)} h` : "Libre";
+    });
+    $(".wk-total", box).textContent = `${fmtHours(total)} horas a la semana`;
+    onChange?.(readWeek(box));
+  };
+  box.addEventListener("input", upd);
+  box.addEventListener("change", upd);
+  upd();
+  return upd;
+}
+
 function hoursLabel() {
   const s = state.data.settings;
+  if (office()) {
+    const ctx = state.data.ctx;
+    return weekSummary(ctx.week) + (ctx.breakMin ? ` · colación ${ctx.breakMin} min` : "");
+  }
   const [h, m] = String(s.day_start || "08:00").split(":").map(Number);
   const len = Number(s.shift_hours) || 12;
   const fmt = (x) => `${String(((x % 24) + 24) % 24).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
@@ -298,7 +358,8 @@ function viewResumen(root) {
   const paidInPeriod = paymentsOf(u.id).filter((p) => { const n = dayNum(p.pay_date); return n >= from && n <= to; }).reduce((a, p) => a + p.amount, 0);
   const bal = balanceToday(u);
   const isMe = u.id === state.data.me.id;
-  const noRates = !u.rate_day && !u.rate_night;
+  const noRates = !hasRate(u);
+  const basis = payBasis(u, ctx);
 
   const dedLines = u.pay_type === "contrato"
     ? [["AFP " + esc(u.afp_name) + ` (${u.afp_pct}%)`, s.deductions.afp], [`Salud (${u.health_pct}%)`, s.deductions.salud],
@@ -309,18 +370,18 @@ function viewResumen(root) {
   const upcoming = Array.from({ length: 14 }, (_, i) => t0 + i).map((n) => {
     const { shift, override } = shiftOf(u, n, ctx);
     return `<div class="u ${n === t0 ? "today" : ""}"><span>${n === t0 ? "Hoy" : esc(dowShort(weekday(n)))}</span><b>${esc(fmtDay(n))}</b>
-      <span class="chip ${shift || "none"}" title="${shift ? SHIFT_LABEL[shift] : "Sin turno"}${override ? " (cambio)" : ""}">${shift || "·"}</span>${isHoliday(n, ctx) ? '<span class="tag warn">Feriado</span>' : ""}</div>`;
+      <span class="chip ${shift || "none"}" title="${shift ? SHIFT_LABEL[shift] : "Sin turno"}${override ? " (cambio)" : ""}">${cellText(u, n, shift) || "·"}${shift === "T" ? " h" : ""}</span>${isHoliday(n, ctx) ? '<span class="tag warn">Feriado</span>' : ""}</div>`;
   }).join("");
 
   root.innerHTML = `
     <div class="page-head">
-      <div><h1>${isMe ? "Mi resumen" : esc(u.name)}</h1><p>${esc(payTypeLabel(u))} · Turno día ${clp(u.rate_day)} · noche ${clp(u.rate_night)}</p></div>
+      <div><h1>${isMe ? "Mi resumen" : esc(u.name)}</h1><p>${esc(payTypeLabel(u))} · ${esc(rateLabel(u))}</p></div>
       ${personPicker("res-person")}
     </div>
-    ${noRates ? `<div class="notice warn">${isAdmin() ? "Esta persona aún no tiene valor de turno. Asígnalo en Equipo." : "Aún no tienes valor de turno asignado. Pídeselo al administrador."}</div>` : ""}
+    ${noRates ? `<div class="notice warn">${isAdmin() ? `Esta persona aún no tiene ${office() ? "valor por hora ni sueldo" : "valor de turno"}. Asígnalo en Equipo.` : `Aún no tienes ${office() ? "valor por hora ni sueldo" : "valor de turno"} asignado. Pídeselo a un administrador.`}</div>` : ""}
     ${periodBar()}
     <div class="stats">
-      <div class="stat"><span class="label">Bruto del período</span><span class="value">${clp(s.gross)}</span><span class="hint">${s.countD} día · ${s.countN} noche${s.countHoliday ? ` · ${s.countHoliday} feriado` : ""}</span></div>
+      <div class="stat"><span class="label">Bruto del período</span><span class="value">${clp(s.gross)}</span><span class="hint">${workLabel(s)}${s.countHoliday ? ` · ${s.countHoliday} feriado` : ""}</span></div>
       <div class="stat primary"><span class="label">Líquido estimado</span><span class="value">${clp(s.net)}</span><span class="hint">${u.pay_type === "contrato" ? "Después de cotizaciones e impuesto" : "Después de la retención"}</span></div>
       <div class="stat"><span class="label">Pagado en el período</span><span class="value">${clp(paidInPeriod)}</span><span class="hint">${esc(periodLabel(state.period.type, from, to))}</span></div>
       <div class="stat ${bal.pending > 0 ? "owed" : "settled"}"><span class="label">${bal.pending >= 0 ? "Por pagar a hoy" : "Pagado de más"}</span><span class="value">${clp(Math.abs(bal.pending))}</span><span class="hint">Ganado ${clp(bal.earned)} · pagado ${clp(bal.paid)}</span></div>
@@ -328,9 +389,11 @@ function viewResumen(root) {
     <section class="panel">
       <div class="panel-head"><h2>Detalle del período</h2>${isAdmin() ? `<button class="btn sm primary" id="res-pay">Registrar pago</button>` : ""}</div>
       <div class="lines">
-        <div><span>Turnos de día × ${s.countD}</span><span>${clp(s.days.filter((d) => d.shift === "D").reduce((a, d) => a + d.amount, 0))}</span></div>
-        <div><span>Turnos de noche × ${s.countN}</span><span>${clp(s.days.filter((d) => d.shift === "N").reduce((a, d) => a + d.amount, 0))}</span></div>
-        ${s.countHoliday ? `<div class="muted small"><span>Incluye recargo de ${state.data.settings.holiday_pct}% en ${s.countHoliday} feriado(s)</span><span></span></div>` : ""}
+        ${basis === "hora" ? `<div><span>${fmtHours(s.hours)} horas × ${clp(u.rate_hour)} (${s.countWork} días)</span><span>${clp(s.gross)}</span></div>`
+          : basis === "mensual" ? `<div><span>Sueldo de ${clp(u.salary)}, proporcional a los días del período (${s.countWork} días trabajados, ${fmtHours(s.hours)} h)</span><span>${clp(s.gross)}</span></div>`
+          : `<div><span>Turnos de día × ${s.countD}</span><span>${clp(s.days.filter((d) => d.shift === "D").reduce((a, d) => a + d.amount, 0))}</span></div>
+        <div><span>Turnos de noche × ${s.countN}</span><span>${clp(s.days.filter((d) => d.shift === "N").reduce((a, d) => a + d.amount, 0))}</span></div>`}
+        ${s.countHoliday && basis !== "mensual" ? `<div class="muted small"><span>Incluye recargo de ${state.data.settings.holiday_pct}% en ${s.countHoliday} feriado(s)</span><span></span></div>` : ""}
         <div class="total"><span>Bruto</span><span>${clp(s.gross)}</span></div>
         ${dedLines.map(([l, v]) => `<div><span>${l}</span><span class="${v ? "neg" : "muted"}">${v ? "−" : ""}${clp(v)}</span></div>`).join("")}
         <div class="total"><span>Líquido estimado</span><span>${clp(s.net)}</span></div>
@@ -341,7 +404,7 @@ function viewResumen(root) {
     </section>
     <section class="panel">
       <div class="panel-head"><h2>Próximos 14 días</h2>
-        <div class="legend"><span><i class="chip D">D</i>Día</span><span><i class="chip N">N</i>Noche</span><span><i class="chip L">L</i>Libre</span></div></div>
+        <div class="legend">${legendHTML()}</div></div>
       <div class="upcoming">${upcoming}</div>
     </section>
     ${isAdmin() ? teamTable(from, to) : ""}`;
@@ -369,10 +432,10 @@ function teamTable(from, to) {
   <section class="panel">
     <div class="panel-head"><h2>Todo el equipo</h2><span class="muted small">${esc(periodLabel(state.period.type, from, to))}</span></div>
     <div class="scroll-x"><table>
-      <thead><tr><th>Persona</th><th class="num">Día</th><th class="num">Noche</th><th class="num">Bruto</th><th class="num">Líquido</th><th class="num">Por pagar hoy</th><th></th></tr></thead>
+      <thead><tr><th>Persona</th><th class="num">${office() ? "Días" : "Día"}</th><th class="num">${office() ? "Horas" : "Noche"}</th><th class="num">Bruto</th><th class="num">Líquido</th><th class="num">Por pagar hoy</th><th></th></tr></thead>
       <tbody>${rows.map(({ u, s, bal }) => `<tr>
         <td><button class="btn ghost sm" data-see-user="${u.id}">${esc(u.name)}</button> <span class="tag ${u.pay_type === "contrato" ? "" : "warn"}">${u.pay_type === "contrato" ? "Contrato" : "Honorarios"}</span></td>
-        <td class="num">${s.countD}</td><td class="num">${s.countN}</td>
+        <td class="num">${office() ? s.countWork : s.countD}</td><td class="num">${office() ? fmtHours(s.hours) : s.countN}</td>
         <td class="num">${clp(s.gross)}</td><td class="num">${clp(s.net)}</td>
         <td class="num" style="color:${bal.pending > 0 ? "var(--warn)" : "var(--good)"}">${clp(bal.pending)}</td>
         <td><button class="btn sm" data-pay-user="${u.id}">Pagar</button></td></tr>`).join("")}</tbody>
@@ -400,15 +463,15 @@ function viewCalendario(root) {
       const { shift, override } = shiftOf(u, n, ctx);
       const hol = isHoliday(n, ctx);
       cells.push(`<div class="cell ${shift || ""} ${n === t0 ? "today" : ""} ${hol ? "hol" : ""}" title="${esc(fmtDay(n, { dow: true }))}${hol ? " · feriado" : ""}${override?.note ? " · " + esc(override.note) : ""}">
-        <span class="num">${Number(dayStr(n).slice(8))}</span><span class="sh">${shift ? SHIFT_LABEL[shift] : ""}</span>${override ? '<span class="ov" aria-label="Cambio de turno"></span>' : ""}</div>`);
+        <span class="num">${Number(dayStr(n).slice(8))}</span><span class="sh">${shift === "T" ? `${cellText(u, n, shift)} h` : shift ? SHIFT_LABEL[shift] : ""}</span>${override ? `<span class="ov" aria-label="${office() ? "Cambio de horario" : "Cambio de turno"}"></span>` : ""}</div>`);
     }
     const g = grossByDay(u, first, last, ctx);
     body = `
       <section class="panel">
         <div class="panel-head"><h2>${esc(u.id === state.data.me.id ? "Mi calendario" : u.name)}</h2>
-          <span class="muted small">${g.countD} día · ${g.countN} noche · bruto ${clp(g.gross)}</span></div>
+          <span class="muted small">${workLabel(g)} · bruto ${clp(g.gross)}</span></div>
         <div class="month">${[0, 1, 2, 3, 4, 5, 6].map((i) => `<div class="dow">${dowShort(i)}</div>`).join("")}${cells.join("")}</div>
-        <div class="legend"><span><i class="chip D">D</i>Día</span><span><i class="chip N">N</i>Noche</span><span><i class="chip L">L</i>Libre</span><span><i class="chip none" style="color:var(--danger)">12</i>Feriado</span><span><i class="ov" style="position:static;display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--warn)"></i>Cambio de turno</span></div>
+        <div class="legend">${legendHTML()}<span><i class="chip none" style="color:var(--danger)">12</i>Feriado</span><span><i class="ov" style="position:static;display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--warn)"></i>Cambio de turno</span></div>
       </section>`;
   } else {
     body = teamCalendar(first, last);
@@ -462,8 +525,10 @@ function teamCalendar(first, last) {
     return { d, n: nn };
   });
   const auto = ctx.mode === "auto";
-  const needD = auto ? ctx.daySlots : ctx.pattern.includes("D") ? 1 : 0;
-  const needN = auto ? ctx.nightSlots : ctx.pattern.includes("N") ? 1 : 0;
+  const off = office();
+  const needD = off ? 0 : auto ? ctx.daySlots : ctx.pattern.includes("D") ? 1 : 0;
+  const needN = off ? 0 : auto ? ctx.nightSlots : ctx.pattern.includes("N") ? 1 : 0;
+  const working = off ? days.map((n) => people.filter((u) => shiftOf(u, n, ctx).shift === "T").length) : [];
   // Sólo cuentan como hueco los días desde el inicio de la planificación
   const short = (n, have, need) => need > 0 && have < need && (!auto || n >= ctx.cycleStart);
   const stats = people.map((u) => ({ u, g: grossByDay(u, first, last, ctx) }));
@@ -472,17 +537,18 @@ function teamCalendar(first, last) {
 
   return `
   <section class="panel">
-    <div class="panel-head"><h2>Turnos del equipo</h2>
-      <div class="row">${admin ? '<span class="muted small">Toca una celda para registrar un cambio de turno</span>' : ""}
+    <div class="panel-head"><h2>${off ? "Horario del equipo" : "Turnos del equipo"}</h2>
+      <div class="row">${admin ? `<span class="muted small">${off ? "Toca una celda para registrar un permiso, vacaciones u otro horario" : "Toca una celda para registrar un cambio de turno"}</span>` : ""}
       <button type="button" class="btn sm primary" id="print-team">Descargar PDF</button></div></div>
     <div class="scroll-x"><table class="team-grid ${admin ? "editable" : ""}">
       <thead><tr><th class="name">Persona</th>${days.map((n) => `<th class="${isHoliday(n, ctx) ? "hol" : ""} ${n === t0 ? "today" : ""}">${esc(dowShort(weekday(n)).slice(0, 2))}<br>${Number(dayStr(n).slice(8))}</th>`).join("")}</tr></thead>
       <tbody>${people.map((u) => `<tr><td class="name" title="${esc(u.name)}">${esc(u.name)}</td>${days.map((n) => {
         const { shift, override } = shiftOf(u, n, ctx);
         const bad = breaksRest(u, n, ctx);
-        return `<td><button type="button" class="${shift || "none"} ${override ? "ov" : ""} ${bad ? "bad" : ""}" ${admin ? `data-ov="${u.id}|${n}"` : "tabindex='-1'"} aria-label="${esc(u.name)} ${esc(fmtDay(n))}: ${shift ? SHIFT_LABEL[shift] : "sin turno"}${bad ? ", sin descanso después de noche" : ""}" ${bad ? 'title="Sin descanso después de una noche"' : ""}>${shift || "·"}</button></td>`;
+        return `<td><button type="button" class="${shift || "none"} ${override ? "ov" : ""} ${bad ? "bad" : ""}" ${admin ? `data-ov="${u.id}|${n}"` : "tabindex='-1'"} aria-label="${esc(u.name)} ${esc(fmtDay(n))}: ${shift === "T" ? cellText(u, n, shift) + " horas" : shift ? SHIFT_LABEL[shift] : "sin turno"}${bad ? ", sin descanso después de noche" : ""}" ${bad ? 'title="Sin descanso después de una noche"' : override?.note ? `title="${esc(override.note)}"` : ""}>${cellText(u, n, shift) || "·"}</button></td>`;
       }).join("")}</tr>`).join("")}</tbody>
       <tfoot>
+        ${off ? `<tr><td class="name">Trabajando</td>${working.map((c) => `<td>${c}</td>`).join("")}</tr>` : ""}
         ${needD ? `<tr><td class="name">En turno día</td>${cover.map((c, i) => `<td class="${short(days[i], c.d, needD) ? "gap" : ""}">${c.d}</td>`).join("")}</tr>` : ""}
         ${needN ? `<tr><td class="name">En turno noche</td>${cover.map((c, i) => `<td class="${short(days[i], c.n, needN) ? "gap" : ""}">${c.n}</td>`).join("")}</tr>` : ""}
       </tfoot>
@@ -493,10 +559,12 @@ function teamCalendar(first, last) {
       : "Revisa el patrón o los cambios de turno."}</div>` : ""}
   </section>
   <section class="panel">
-    <div class="panel-head"><h2>Reparto del mes</h2><span class="muted small">${auto ? "Turnos repartidos en partes iguales entre todos" : "Todos siguen el mismo patrón, desfasado en partes iguales"}</span></div>
+    <div class="panel-head"><h2>${off ? "Horas del mes" : "Reparto del mes"}</h2><span class="muted small">${off ? "Según el horario semanal y los cambios registrados" : auto ? "Turnos repartidos en partes iguales entre todos" : "Todos siguen el mismo patrón, desfasado en partes iguales"}</span></div>
     <div class="scroll-x"><table>
-      <thead><tr><th>Persona</th><th class="num">Días</th><th class="num">Noches</th><th class="num">Feriados</th><th class="num">Total turnos</th></tr></thead>
-      <tbody>${stats.map(({ u, g }) => `<tr><td>${esc(u.name)}</td><td class="num">${g.countD}</td><td class="num">${g.countN}</td><td class="num">${g.countHoliday}</td><td class="num"><b>${g.countD + g.countN}</b></td></tr>`).join("")}</tbody>
+      ${off ? `<thead><tr><th>Persona</th><th>Horario</th><th class="num">Días trabajados</th><th class="num">Horas</th></tr></thead>
+      <tbody>${stats.map(({ u, g }) => `<tr><td>${esc(u.name)}</td><td class="small">${u.week_hours ? esc(weekSummary(weekOf(u, ctx))) : '<span class="muted">El del equipo</span>'}</td><td class="num">${g.countWork}</td><td class="num"><b>${fmtHours(g.hours)}</b></td></tr>`).join("")}</tbody>`
+      : `<thead><tr><th>Persona</th><th class="num">Días</th><th class="num">Noches</th><th class="num">Feriados</th><th class="num">Total turnos</th></tr></thead>
+      <tbody>${stats.map(({ u, g }) => `<tr><td>${esc(u.name)}</td><td class="num">${g.countD}</td><td class="num">${g.countN}</td><td class="num">${g.countHoliday}</td><td class="num"><b>${g.countD + g.countN}</b></td></tr>`).join("")}</tbody>`}
     </table></div>
   </section>`;
 }
@@ -513,7 +581,8 @@ function printTeamCalendar(first, last) {
   const days = [];
   for (let n = first; n <= last; n++) days.push(n);
   const auto = ctx.mode === "auto";
-  const needD = auto ? ctx.daySlots : 1, needN = auto ? ctx.nightSlots : 1;
+  const off = office();
+  const needD = off ? 0 : auto ? ctx.daySlots : 1, needN = off ? 0 : auto ? ctx.nightSlots : 1;
   let anyOverride = false;
 
   const rows = people.map((u) => {
@@ -522,9 +591,11 @@ function printTeamCalendar(first, last) {
       const { shift, override } = shiftOf(u, n, ctx);
       if (override) anyOverride = true;
       const wk = weekday(n) >= 5 ? " wk" : "";
-      return `<td class="c ${shift || "x"}${wk}">${shift || ""}${override ? "<i>*</i>" : ""}</td>`;
+      return `<td class="c ${shift || "x"}${wk}">${cellText(u, n, shift)}${override ? "<i>*</i>" : ""}</td>`;
     }).join("");
-    return `<tr><th class="who">${esc(u.name)}</th>${cells}<td class="t">${g.countD}</td><td class="t">${g.countN}</td><td class="t b">${g.countD + g.countN}</td></tr>`;
+    return off
+      ? `<tr><th class="who">${esc(u.name)}</th>${cells}<td class="t">${g.countWork}</td><td class="t b" colspan="2">${fmtHours(g.hours)}</td></tr>`
+      : `<tr><th class="who">${esc(u.name)}</th>${cells}<td class="t">${g.countD}</td><td class="t">${g.countN}</td><td class="t b">${g.countD + g.countN}</td></tr>`;
   }).join("");
 
   const cover = (kind, need) => days.map((n) => {
@@ -538,27 +609,28 @@ function printTeamCalendar(first, last) {
   area.innerHTML = `
     <header class="p-head">
       <div class="p-brand"><img src="/icons/simbolo.png" alt="Nevalia"><div><div class="p-app">Nevalia Turnos</div><div class="p-team">${esc(s.team_name)}</div></div></div>
-      <div class="p-title"><h1>Turnos de ${esc(monthName(m))} de ${y}</h1><p>${esc(hoursLabel())}</p></div>
+      <div class="p-title"><h1>${off ? "Horario" : "Turnos"} de ${esc(monthName(m))} de ${y}</h1><p>${esc(hoursLabel())}</p></div>
     </header>
     <table class="p-grid">
       <thead><tr><th class="who">Persona</th>${days.map((n) => `<th class="${isHoliday(n, ctx) ? "hol" : ""}${weekday(n) >= 5 ? " wk" : ""}">${esc(dowShort(weekday(n)).slice(0, 2))}<b>${Number(dayStr(n).slice(8))}</b></th>`).join("")}
-        <th class="t">Días</th><th class="t">Noches</th><th class="t">Total</th></tr></thead>
-      <tbody>${rows || `<tr><td colspan="${days.length + 4}">No hay personas en la rotación.</td></tr>`}</tbody>
+        ${off ? '<th class="t">Días</th><th class="t" colspan="2">Horas</th>' : '<th class="t">Días</th><th class="t">Noches</th><th class="t">Total</th>'}</tr></thead>
+      <tbody>${rows || `<tr><td colspan="${days.length + 4}">No hay personas en el calendario.</td></tr>`}</tbody>
       <tfoot>
+        ${off ? `<tr><th class="who">Trabajando</th>${days.map((n) => `<td class="cv">${people.filter((u) => shiftOf(u, n, ctx).shift === "T").length}</td>`).join("")}<td colspan="3"></td></tr>` : ""}
         ${needD ? `<tr><th class="who">En turno día</th>${cover("D", needD)}<td colspan="3"></td></tr>` : ""}
         ${needN ? `<tr><th class="who">En turno noche</th>${cover("N", needN)}<td colspan="3"></td></tr>` : ""}
       </tfoot>
     </table>
     <footer class="p-foot">
-      <div class="p-legend"><span><i class="sw D">D</i> Día</span><span><i class="sw N">N</i> Noche</span><span><i class="sw L">L</i> Libre</span>
-        <span><b class="hol">12</b> Feriado</span>${anyOverride ? "<span><b>*</b> Cambio de turno</span>" : ""}</div>
+      <div class="p-legend">${off ? '<span><i class="sw T">8</i> Horas de trabajo</span>' : '<span><i class="sw D">D</i> Día</span><span><i class="sw N">N</i> Noche</span>'}<span><i class="sw L">L</i> Libre</span>
+        <span><b class="hol">12</b> Feriado</span>${anyOverride ? `<span><b>*</b> ${off ? "Cambio de horario" : "Cambio de turno"}</span>` : ""}</div>
       <div>Generado el ${esc(fmtDay(TODAY(), { year: true }))} · ${esc(location.host)}</div>
     </footer>`;
 
   document.getElementById("print-area")?.remove();
   document.body.appendChild(area);
   const prevTitle = document.title;
-  document.title = `Turnos ${monthName(m)} ${y} - ${s.team_name}`;
+  document.title = `${off ? "Horario" : "Turnos"} ${monthName(m)} ${y} - ${s.team_name}`;
   document.documentElement.classList.add("printing");
   const done = () => {
     document.documentElement.classList.remove("printing");
@@ -626,7 +698,7 @@ function viewEquipo(root) {
   const ctx = state.data.ctx;
   const team = state.data.team;
   const rot = team.filter((u) => u.active && u.in_rotation);
-  const rulesPanel = ctx.mode === "auto" ? autoRulesPanel(rot) : patternRulesPanel(rot);
+  const rulesPanel = ctx.mode === "semanal" ? weeklyRulesPanel(rot) : ctx.mode === "auto" ? autoRulesPanel(rot) : patternRulesPanel(rot);
 
   root.innerHTML = `
     <div class="page-head">
@@ -636,10 +708,32 @@ function viewEquipo(root) {
     ${rulesPanel}
     <section class="panel">
       <h2>Integrantes</h2>
-      <p class="small muted">${ctx.mode === "auto" ? "El orden de la lista define quién parte el primer día y quién tiene preferencia en un empate." : "El orden de la lista define quién parte primero en el ciclo."}</p>
+      <p class="small muted">${ctx.mode === "semanal" ? "El orden de la lista es el orden en el calendario." : ctx.mode === "auto" ? "El orden de la lista define quién parte el primer día y quién tiene preferencia en un empate." : "El orden de la lista define quién parte primero en el ciclo."}</p>
       ${membersList(team, rot)}
     </section>`;
   bindEquipo(root, team);
+}
+
+function weeklyRulesPanel(rot) {
+  const ctx = state.data.ctx;
+  const from = TODAY(), to = from + 27;
+  const weekTotal = ctx.week.reduce((a, r) => a + spanHours(r, ctx.breakMin), 0);
+  const rows = rot.map((u) => ({ u, g: grossByDay(u, from, to, ctx) }));
+  return `
+    <section class="panel">
+      <div class="panel-head"><h2>Horario semanal</h2><a class="btn sm" href="#ajustes">Cambiar horario</a></div>
+      <div class="lines small">
+        <div><span>Horario del equipo</span><span>${esc(weekSummary(ctx.week))}</span></div>
+        <div><span>Horas a la semana</span><span>${fmtHours(weekTotal)} h</span></div>
+        <div><span>Colación</span><span>${ctx.breakMin ? `${ctx.breakMin} min, no pagados, en jornadas de más de 5 horas` : "No se descuenta"}</span></div>
+      </div>
+      <p class="small muted">Los feriados quedan libres. Quien tenga otro horario (media jornada, otros días) se configura en su ficha. Permisos, vacaciones o un día con otras horas se registran tocando la celda en Calendario → Equipo.</p>
+      ${!rot.length ? '<div class="notice">Agrega integrantes y márcalos como «Tiene horario» para armar el calendario.</div>'
+        : `<div class="scroll-x"><table>
+        <thead><tr><th>Próximas 4 semanas</th><th>Horario</th><th class="num">Días</th><th class="num">Horas</th></tr></thead>
+        <tbody>${rows.map(({ u, g }) => `<tr><td>${esc(u.name)}</td><td class="small">${u.week_hours ? esc(weekSummary(weekOf(u, ctx))) : '<span class="muted">El del equipo</span>'}</td><td class="num">${g.countWork}</td><td class="num">${fmtHours(g.hours)}</td></tr>`).join("")}</tbody>
+      </table></div>`}
+    </section>`;
 }
 
 function autoRulesPanel(rot) {
@@ -702,8 +796,8 @@ function membersList(team, rot) {
       ${team.length ? `<div class="members">${team.map((u, i) => `
         <div class="member ${u.active ? "" : "inactive"}">
           <span class="pos">${u.active && u.in_rotation ? rot.indexOf(u) + 1 : "–"}</span>
-          <div class="info"><b>${esc(u.name)} ${u.role === "admin" ? '<span class="tag">Admin</span>' : ""} ${!u.active ? '<span class="tag warn">Inactivo</span>' : ""} ${u.active && !u.in_rotation ? '<span class="tag warn">Sin turnos</span>' : ""}</b>
-            <span>@${esc(u.username)} · ${u.pay_type === "contrato" ? "Contrato" : "Honorarios"} · día ${clp(u.rate_day)} / noche ${clp(u.rate_night)}${showOffset && u.offset !== null && u.offset !== undefined ? ` · desfase ${u.offset}` : ""}</span></div>
+          <div class="info"><b>${esc(u.name)} ${u.role === "admin" ? '<span class="tag">Admin</span>' : ""} ${!u.active ? '<span class="tag warn">Inactivo</span>' : ""} ${u.active && !u.in_rotation ? `<span class="tag warn">${office() ? "Sin horario" : "Sin turnos"}</span>` : ""}${office() && u.week_hours ? ' <span class="tag">Horario propio</span>' : ""}</b>
+            <span>@${esc(u.username)} · ${u.pay_type === "contrato" ? "Contrato" : "Honorarios"} · ${esc(rateLabel(u))}${showOffset && u.offset !== null && u.offset !== undefined ? ` · desfase ${u.offset}` : ""}</span></div>
           <div class="acts">
             <button class="btn icon ghost" data-move="${i}|-1" ${i === 0 ? "disabled" : ""} aria-label="Subir">${ICON.up}</button>
             <button class="btn icon ghost" data-move="${i}|1" ${i === team.length - 1 ? "disabled" : ""} aria-label="Bajar">${ICON.down}</button>
@@ -760,6 +854,8 @@ function openMemberDialog(u) {
   const isNew = !u;
   const d = u || { name: "", username: "", role: "worker", in_rotation: 1, active: 1, start_date: todayStr(), rate_day: "", rate_night: "", pay_type: "honorarios", afp_name: "Modelo", afp_pct: 10.58, health_pct: 7, contract_kind: "indefinido" };
   const self = u && u.id === state.data.me.id;
+  const off = office();
+  const basis = d.pay_basis === "mensual" ? "mensual" : "hora";
   const dlg = openDialog(isNew ? "Agregar integrante" : "Editar integrante", `
     <form class="form" id="member-form">
       <div class="form-grid">
@@ -767,14 +863,27 @@ function openMemberDialog(u) {
         <label class="field"><span>Usuario para ingresar</span><input type="text" id="mf-user" name="username" value="${esc(d.username)}" ${isNew ? "required" : "disabled"} autocapitalize="none" pattern="[a-zA-Z0-9._-]{3,40}"></label>
         <label class="field"><span>${isNew ? "Contraseña temporal" : "Nueva contraseña temporal"}</span><input type="text" id="mf-pass" name="password" ${isNew ? "required" : ""} minlength="8" autocomplete="off" placeholder="${isNew ? "" : "Dejar vacío para no cambiar"}"><small>La persona deberá cambiarla al entrar.</small></label>
         <label class="field"><span>Fecha de ingreso</span><input type="date" id="mf-start" name="start_date" value="${esc(d.start_date || todayStr())}"><small>Desde aquí se generan sus turnos y su saldo.</small></label>
+        ${off ? `
+        <label class="field"><span>Se le paga</span><select id="mf-basis" name="pay_basis">
+          <option value="hora">Por hora trabajada</option><option value="mensual" ${basis === "mensual" ? "selected" : ""}>Sueldo mensual fijo</option></select></label>
+        <label class="field" data-basis="hora" ${basis === "mensual" ? "hidden" : ""}><span>Valor hora (bruto)</span><input type="number" id="mf-rh" name="rate_hour" min="0" step="1" value="${esc(d.rate_hour || "")}" placeholder="Ej: 9000"></label>
+        <label class="field" data-basis="mensual" ${basis === "mensual" ? "" : "hidden"}><span>Sueldo mensual (bruto)</span><input type="number" id="mf-sal" name="salary" min="0" step="1" value="${esc(d.salary || "")}" placeholder="Ej: 1200000"><small>Se paga completo aunque tenga días libres; si entra a mitad de mes, proporcional.</small></label>
+        <input type="hidden" name="rate_day" value="${esc(d.rate_day || 0)}"><input type="hidden" name="rate_night" value="${esc(d.rate_night || 0)}">`
+        : `
         <label class="field"><span>Valor turno día (bruto)</span><input type="number" id="mf-rd" name="rate_day" min="0" step="1" value="${esc(d.rate_day)}" placeholder="Ej: 60000"></label>
         <label class="field"><span>Valor turno noche (bruto)</span><input type="number" id="mf-rn" name="rate_night" min="0" step="1" value="${esc(d.rate_night)}" placeholder="Ej: 70000"></label>
+        <input type="hidden" name="pay_basis" value="${esc(d.pay_basis || "turno")}"><input type="hidden" name="rate_hour" value="${esc(d.rate_hour || 0)}"><input type="hidden" name="salary" value="${esc(d.salary || 0)}">`}
         <label class="field"><span>Rol</span><select id="mf-role" name="role" ${self ? "disabled" : ""}><option value="worker">Integrante</option><option value="admin" ${d.role === "admin" ? "selected" : ""}>Administrador</option></select><small>${self ? "Otro administrador puede cambiar tu rol." : "Un administrador gestiona el equipo, los turnos y los pagos. Puede haber varios."}</small></label>
       </div>
       <div class="row">
-        <label class="check"><input type="checkbox" id="mf-rot" name="in_rotation" ${d.in_rotation ? "checked" : ""}> Hace turnos</label>
+        <label class="check"><input type="checkbox" id="mf-rot" name="in_rotation" ${d.in_rotation ? "checked" : ""}> ${off ? "Tiene horario" : "Hace turnos"}</label>
         ${isNew ? "" : `<label class="check"><input type="checkbox" id="mf-active" name="active" ${d.active ? "checked" : ""} ${self ? "disabled" : ""}> Cuenta activa</label>`}
       </div>
+      ${off ? `<div class="field">
+        <label class="check"><input type="checkbox" id="mf-ownweek" ${d.week_hours ? "checked" : ""}> Horario distinto al del equipo <span class="muted small">(${esc(weekSummary(state.data.ctx.week))})</span></label>
+        <div id="mf-week" ${d.week_hours ? "" : "hidden"}>${weekEditor(parseWeek(d.week_hours, state.data.ctx.week))}</div>
+      </div>` : ""}
+      <input type="hidden" name="week_hours" value="${esc(d.week_hours || "")}">
       ${payFieldsHTML(d, "mf")}
       <p class="error" role="alert"></p>
       <div class="dlg-foot">
@@ -785,11 +894,23 @@ function openMemberDialog(u) {
     </form>`);
   const f = $("#member-form", dlg);
   bindPayFields(f);
+  if (off) {
+    const sel = $("#mf-basis", dlg);
+    sel.onchange = () => $$("[data-basis]", dlg).forEach((el) => (el.hidden = el.dataset.basis !== sel.value));
+    const own = $("#mf-ownweek", dlg), box = $("#mf-week", dlg);
+    bindWeekEditor($(".week-ed", box), () => state.data.ctx.breakMin);
+    own.onchange = () => { box.hidden = !own.checked; };
+  }
   f.addEventListener("submit", (e) => {
     e.preventDefault();
     submitting(f, async () => {
       const data = formData(f);
       if (self) { data.role = "admin"; data.active = true; }
+      if (off) {
+        const w = $("#mf-ownweek", dlg).checked ? readWeek($("#mf-week", dlg)) : null;
+        if (w && !w.some(Boolean)) throw new Error("El horario propio debe tener al menos un día de trabajo.");
+        data.week_hours = w ? JSON.stringify(w) : "";
+      }
       if (isNew) await api("POST", "/api/users", data);
       else await api("PUT", `/api/users/${u.id}`, data);
       await loadData(); dlg.close(); renderShell();
@@ -854,7 +975,55 @@ function openPaymentDialog(userId, suggested) {
   });
 }
 
+// Horario semanal: un día puntual con otras horas, o libre (permiso, vacaciones, licencia).
+function openOfficeDayDialog(userId, n) {
+  const ctx = state.data.ctx;
+  const u = state.data.byId.get(userId);
+  const planned = plannedShift(u, n, ctx);
+  const plannedH = planned === "T" ? spanHours(weekOf(u, ctx)[weekday(n)], ctx.breakMin) : 0;
+  const cur = shiftOf(u, n, ctx);
+  const basis = payBasis(u, ctx);
+  let chosen = cur.override ? cur.override.shift : "";
+  const defHours = cur.override?.hours ?? (plannedH || 8);
+  const dlg = openDialog("Cambio de horario", `
+    <form class="form" id="ov-form">
+      <p><b>${esc(u.name)}</b> · ${esc(fmtDay(n, { dow: true }))} ${dayStr(n).slice(0, 4)}<br>
+        <span class="muted small">Según su horario: ${planned === "T" ? `trabaja ${esc(weekOf(u, ctx)[weekday(n)].replace("-", "–"))} (${fmtHours(plannedH)} h)` : isHoliday(n, ctx) ? "feriado, libre" : "libre"}.</span></p>
+      <div class="seg" role="radiogroup">
+        ${[["", "Según horario"], ["T", "Trabaja"], ["L", "No trabaja"]].map(([v, l]) =>
+          `<button type="button" data-shift="${v}" aria-pressed="${chosen === v}">${l}</button>`).join("")}
+      </div>
+      <label class="field" id="ov-hours-f"><span>Horas trabajadas ese día</span>
+        <div class="input-unit" style="max-width:200px"><input type="number" id="ov-hours" name="hours" min="0.5" max="24" step="0.5" value="${esc(defHours)}"><span>horas</span></div></label>
+      <div id="ov-info"></div>
+      <label class="field"><span>Motivo (opcional)</span><input type="text" id="ov-note" name="note" maxlength="120" value="${esc(cur.override?.note || "")}" placeholder="Ej: Vacaciones, permiso médico, recupera horas"></label>
+      <p class="error" role="alert"></p>
+      <div class="dlg-foot"><button type="button" class="btn" data-close>Cancelar</button><button type="submit" class="btn primary">Guardar</button></div>
+    </form>`);
+  const f = $("#ov-form", dlg);
+  const show = () => {
+    $("#ov-hours-f", dlg).hidden = chosen !== "T";
+    $("#ov-info", dlg).innerHTML = chosen === "L" && planned === "T"
+      ? `<div class="notice small">${basis === "mensual" ? "Tiene sueldo mensual: un día libre no le descuenta sueldo. Si es un permiso sin goce, ajústalo en el pago." : "Se le paga por hora: ese día no suma horas ni pago."}</div>`
+      : chosen === "T" && basis === "hora" && isHoliday(n, ctx) ? `<div class="notice small">Es feriado: esas horas se pagan con el recargo de ${esc(state.data.settings.holiday_pct)} %.</div>` : "";
+  };
+  show();
+  $$("[data-shift]", dlg).forEach((b) => (b.onclick = () => {
+    chosen = b.dataset.shift;
+    $$("[data-shift]", dlg).forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    show();
+  }));
+  f.addEventListener("submit", (e) => {
+    e.preventDefault();
+    submitting(f, async () => {
+      await api("PUT", "/api/overrides", { user_id: userId, day: dayStr(n), shift: chosen || null, hours: chosen === "T" ? f.elements.hours.value : null, note: f.elements.note.value });
+      await loadData(); dlg.close(); renderShell(); toast("Horario actualizado");
+    });
+  });
+}
+
 function openOverrideDialog(userId, n) {
+  if (office()) return openOfficeDayDialog(userId, n);
   const ctx = state.data.ctx;
   const u = state.data.byId.get(userId);
   const planned = plannedShift(u, n, ctx);
@@ -1023,43 +1192,56 @@ function numInput(id, name, value, attrs, unit) {
 
 function ajCalendario(root) {
   const s = state.data.settings;
-  const patron = s.schedule_mode === "patron";
+  const mode = ["patron", "semanal"].includes(s.schedule_mode) ? s.schedule_mode : "auto";
+  const patron = mode === "patron";
+  const vis = (modes) => (modes.split(" ").includes(mode) ? "" : "hidden");
   root.innerHTML = `
     ${card("st-team-form", "Equipo", "Aparece en la cabecera y en el calendario que se imprime.",
       `<div class="set-list">${setRow("Nombre del equipo", "", `<input type="text" id="st-team" name="team_name" maxlength="60" required value="${esc(s.team_name)}">`)}</div>`,
       '<button class="btn primary" type="submit">Guardar</button>')}
 
-    ${card("settings", "Cómo se arma el calendario", "Las reglas con que se reparten los turnos entre quienes hacen turnos.",
+    ${card("settings", "Cómo se arma el calendario", "Turnos rotativos de día y noche, o un horario fijo de oficina.",
       `<div class="choice" role="radiogroup" aria-label="Forma de armar el calendario">
-          <label><input type="radio" name="schedule_mode" value="auto" ${!patron ? "checked" : ""}><b>Automático por reglas</b><span>Cubre todos los turnos, respeta el descanso y reparte parejo</span></label>
-          <label><input type="radio" name="schedule_mode" value="patron" ${patron ? "checked" : ""}><b>Patrón fijo</b><span>Todos repiten la misma secuencia, desfasados</span></label>
+          <label><input type="radio" name="schedule_mode" value="auto" ${mode === "auto" ? "checked" : ""}><b>4to turno automático</b><span>Día y noche todos los días; respeta el descanso y reparte parejo</span></label>
+          <label><input type="radio" name="schedule_mode" value="patron" ${patron ? "checked" : ""}><b>4to turno con patrón fijo</b><span>Todos repiten la misma secuencia, desfasados</span></label>
+          <label><input type="radio" name="schedule_mode" value="semanal" ${mode === "semanal" ? "checked" : ""}><b>Horario semanal</b><span>Oficina: mismos días y horas cada semana; pago por hora o sueldo</span></label>
         </div>
-        <div class="set-list" data-mode="auto" ${patron ? "hidden" : ""}>
+        <div class="form" data-modes="semanal" ${vis("semanal")}>
+          <div class="set-list">${setRow("Horario del equipo", "Días y horas de trabajo. Quien tenga otro horario se configura en su ficha de Equipo.", "")}</div>
+          ${weekEditor(parseWeek(s.week_hours))}
+          <input type="hidden" name="week_hours" value="${esc(s.week_hours)}">
+          <div class="set-list">${setRow("Colación no pagada", "Se descuenta en jornadas de más de 5 horas. 0 si la colación es pagada.", numInput("st-break", "break_minutes", s.break_minutes ?? 60, 'min="0" max="180" step="5"', "min"))}</div>
+        </div>
+        <div class="set-list" data-modes="auto" ${vis("auto")}>
           ${setRow("Personas por turno de día", "", numInput("st-dslots", "day_slots", s.day_slots ?? 1, 'min="0" max="10" step="1"'))}
           ${setRow("Personas por turno de noche", "", numInput("st-nslots", "night_slots", s.night_slots ?? 1, 'min="0" max="10" step="1"'))}
           ${setRow("Descanso después de una noche", "Días libres obligatorios antes de volver a trabajar", numInput("st-rest", "rest_after_night", s.rest_after_night ?? 1, 'min="0" max="3" step="1"', "días"))}
         </div>
-        <div class="set-list" data-mode="patron" ${patron ? "" : "hidden"}>
+        <div class="set-list" data-modes="patron" ${vis("patron")}>
           ${setRow("Patrón del ciclo", "D = día, N = noche, L = libre", `<input type="text" id="st-pattern" name="pattern" value="${esc(s.pattern)}" pattern="[DNLdnl]{2,60}" style="text-transform:uppercase;letter-spacing:.08em">`)}
           <div class="row">${[["DDNNLLLL", "4x4"], ["DNL", "Día, noche, libre"], ["DNLL", "Día, noche, 2 libres"], ["DDNNLL", "2-2-2"], ["DDDDLLLL", "4x4 sólo día"]]
             .map(([p, l]) => `<button type="button" class="btn sm" data-preset="${p}">${l}</button>`).join("")}</div>
         </div>
-        <div class="set-list">
+        <div class="set-list" data-modes="auto patron" ${vis("auto patron")}>
           ${setRow("Inicio de la planificación", "Primer día en que se reparten turnos", `<input type="date" id="st-start" name="cycle_start" required value="${esc(s.cycle_start)}">`)}
           ${setRow("Inicio del turno de día", "El de noche parte cuando termina el de día", `<input type="time" id="st-daystart" name="day_start" required value="${esc(s.day_start || "08:00")}">`)}
           ${setRow("Duración de cada turno", "", numInput("st-hours", "shift_hours", s.shift_hours, 'min="1" max="24" step="1"', "horas"))}
         </div>
-        <div class="notice warn" id="st-warn" hidden>Este cambio reordena el calendario de todos desde el inicio de la planificación, y con eso los montos ganados. Los pagos ya registrados no cambian.</div>`,
-      '<button class="btn primary" type="submit">Guardar reglas</button>')}`;
+        <div class="notice warn" id="st-warn" hidden>Este cambio rehace el calendario de todos y, con eso, los montos ganados. Los pagos ya registrados no cambian.</div>`,
+      '<button class="btn primary" type="submit">Guardar</button>')}`;
 
   saveSettingsForm($("#st-team-form", root), "Nombre del equipo guardado");
   const st = $("#settings", root);
-  const keys = ["pattern", "cycle_start", "schedule_mode", "day_slots", "night_slots", "rest_after_night"];
-  const initial = Object.fromEntries(keys.map((k) => [k, String(formData(st)[k]).toUpperCase()]));
+  const keys = ["pattern", "cycle_start", "schedule_mode", "day_slots", "night_slots", "rest_after_night", "week_hours", "break_minutes"];
+  const snapshot = () => Object.fromEntries(keys.map((k) => [k, String(formData(st)[k]).toUpperCase()]));
+  const updWeek = bindWeekEditor($(".week-ed", st), () => Number(st.elements.break_minutes.value) || 0, (w) => { st.elements.week_hours.value = JSON.stringify(w); });
+  st.elements.break_minutes.addEventListener("input", () => updWeek());
+  const initial = snapshot();
   const warn = () => {
-    const now = formData(st);
-    $("#st-warn", root).hidden = keys.every((k) => String(now[k]).toUpperCase() === initial[k]);
-    $$("[data-mode]", root).forEach((el) => (el.hidden = el.dataset.mode !== now.schedule_mode));
+    const now = snapshot();
+    $("#st-warn", root).hidden = keys.every((k) => now[k] === initial[k]);
+    const m = formData(st).schedule_mode;
+    $$("[data-modes]", root).forEach((el) => (el.hidden = !el.dataset.modes.split(" ").includes(m)));
   };
   st.addEventListener("input", warn);
   st.addEventListener("change", warn);
@@ -1069,7 +1251,7 @@ function ajCalendario(root) {
 
 function ajRemuneraciones(root) {
   const s = state.data.settings;
-  root.innerHTML = card("st-pay", "Cálculo de remuneraciones", "Valores que usa la app para estimar el bruto y el líquido de cada integrante. Los valores de turno de cada persona se definen en Equipo.",
+  root.innerHTML = card("st-pay", "Cálculo de remuneraciones", "Valores que usa la app para estimar el bruto y el líquido de cada integrante. Lo que gana cada persona (por turno, por hora o sueldo) se define en su ficha de Equipo.",
     `<div class="set-list">
       ${setRow("Retención de honorarios", "2026: 15,25 % · 2027: 16 % · 2028: 17 %", numInput("st-ret", "retencion_pct", s.retencion_pct, 'step="0.01" min="0" max="40"', "%"))}
       ${setRow("Valor de la UTM", 'Para el impuesto único de quienes tienen contrato. Actualízalo cada mes en <a href="https://www.sii.cl/valores_y_fechas/utm/utm2026.htm" target="_blank" rel="noopener">sii.cl</a>.', numInput("st-utm", "utm", s.utm, 'min="0" step="1"', "$"))}

@@ -25,6 +25,10 @@ CREATE TABLE IF NOT EXISTS users (
   afp_pct         REAL NOT NULL DEFAULT 10.58,  -- 10% + comisión AFP
   health_pct      REAL NOT NULL DEFAULT 7,      -- Fonasa 7% o plan Isapre
   contract_kind   TEXT NOT NULL DEFAULT 'indefinido' CHECK (contract_kind IN ('indefinido','plazo_fijo')),
+  pay_basis       TEXT NOT NULL DEFAULT 'turno', -- turno · hora · mensual (los dos últimos, en horario semanal)
+  rate_hour       INTEGER NOT NULL DEFAULT 0,   -- valor bruto por hora (CLP)
+  salary          INTEGER NOT NULL DEFAULT 0,   -- sueldo bruto mensual (CLP)
+  week_hours      TEXT NOT NULL DEFAULT '',     -- horario propio (JSON de 7 tramos); vacío = el del equipo
   must_change_pw  INTEGER NOT NULL DEFAULT 0,
   created_at      TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -56,7 +60,8 @@ CREATE TABLE IF NOT EXISTS payments (
 CREATE TABLE IF NOT EXISTS overrides (
   user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   day      TEXT NOT NULL,             -- YYYY-MM-DD
-  shift    TEXT NOT NULL CHECK (shift IN ('D','N','L')),
+  shift    TEXT NOT NULL CHECK (shift IN ('D','N','L','T')),  -- T = trabaja (horario semanal)
+  hours    REAL,                      -- horas de ese día, si difieren del horario
   note     TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (user_id, day)
 );

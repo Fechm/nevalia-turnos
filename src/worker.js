@@ -7,7 +7,9 @@ const PBKDF2_ITERATIONS = 100000; // máximo permitido en Workers
 
 export const DEFAULT_SETTINGS = {
   team_name: "Nevalia Turnos",
-  schedule_mode: "auto",        // auto = generador por reglas · patron = patrón fijo repetido
+  schedule_mode: "auto",        // auto = generador por reglas · patron = patrón fijo · semanal = horario de oficina
+  week_hours: JSON.stringify(["09:00-18:00", "09:00-18:00", "09:00-18:00", "09:00-18:00", "09:00-18:00", "", ""]),
+  break_minutes: "60",          // colación no pagada en jornadas de más de 5 horas
   day_slots: "1",               // personas en cada turno de día
   night_slots: "1",             // personas en cada turno de noche
   rest_after_night: "1",        // días libres obligatorios después de una noche
@@ -31,7 +33,7 @@ export const DEFAULT_SETTINGS = {
 
 const USER_PUBLIC_FIELDS =
   "id, team_id, username, name, role, in_rotation, orden, active, start_date, rate_day, rate_night, " +
-  "pay_type, afp_name, afp_pct, health_pct, contract_kind, must_change_pw";
+  "pay_type, afp_name, afp_pct, health_pct, contract_kind, pay_basis, rate_hour, salary, week_hours, must_change_pw";
 
 export default {
   async fetch(request, env) {
@@ -126,7 +128,7 @@ async function route(request, env, url) {
       .filter((u) => isAdmin || u.active)
       .map((u) => isAdmin || u.id === me.id
         ? { ...u, offset: offsets[u.id] ?? null }
-        : { id: u.id, name: u.name, in_rotation: u.in_rotation, active: u.active, start_date: u.start_date, offset: offsets[u.id] ?? null });
+        : { id: u.id, name: u.name, in_rotation: u.in_rotation, active: u.active, start_date: u.start_date, week_hours: u.week_hours, offset: offsets[u.id] ?? null });
     const payments = (isAdmin
       ? await db.prepare(
         `SELECT p.* FROM payments p JOIN users u ON u.id = p.user_id WHERE u.team_id = ? ORDER BY p.pay_date DESC, p.id DESC`
@@ -134,7 +136,7 @@ async function route(request, env, url) {
       : await db.prepare("SELECT * FROM payments WHERE user_id = ? ORDER BY pay_date DESC, id DESC").bind(me.id).all()
     ).results;
     const overrides = (await db.prepare(
-      "SELECT o.user_id, o.day, o.shift, o.note FROM overrides o JOIN users u ON u.id = o.user_id WHERE u.team_id = ?"
+      "SELECT o.user_id, o.day, o.shift, o.hours, o.note FROM overrides o JOIN users u ON u.id = o.user_id WHERE u.team_id = ?"
     ).bind(teamId).all()).results;
     return json({ me: { ...me, offset: offsets[me.id] ?? null }, settings, team, payments, overrides });
   }
@@ -174,10 +176,12 @@ async function route(request, env, url) {
     const max = await db.prepare("SELECT COALESCE(MAX(orden), -1) AS m FROM users WHERE team_id = ?").bind(teamId).first();
     await db.prepare(
       `INSERT INTO users (team_id, username, name, pass_hash, salt, role, in_rotation, orden, active, start_date,
-         rate_day, rate_night, pay_type, afp_name, afp_pct, health_pct, contract_kind, must_change_pw)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
+         rate_day, rate_night, pay_type, afp_name, afp_pct, health_pct, contract_kind,
+         pay_basis, rate_hour, salary, week_hours, must_change_pw)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
     ).bind(teamId, username, name, hash, salt, f.role, f.in_rotation, max.m + 1, f.start_date,
-      f.rate_day, f.rate_night, p.pay_type, p.afp_name, p.afp_pct, p.health_pct, p.contract_kind).run();
+      f.rate_day, f.rate_night, p.pay_type, p.afp_name, p.afp_pct, p.health_pct, p.contract_kind,
+      f.pay_basis, f.rate_hour, f.salary, f.week_hours).run();
     return json({ ok: true });
   }
 
@@ -202,9 +206,11 @@ async function route(request, env, url) {
     if (id === me.id && !active) throw new HttpError(400, "No puedes desactivar tu propia cuenta.");
     await db.prepare(
       `UPDATE users SET name = ?, role = ?, in_rotation = ?, active = ?, start_date = ?, rate_day = ?, rate_night = ?,
-         pay_type = ?, afp_name = ?, afp_pct = ?, health_pct = ?, contract_kind = ? WHERE id = ?`
+         pay_type = ?, afp_name = ?, afp_pct = ?, health_pct = ?, contract_kind = ?,
+         pay_basis = ?, rate_hour = ?, salary = ?, week_hours = ? WHERE id = ?`
     ).bind(name, f.role, f.in_rotation, active, f.start_date, f.rate_day, f.rate_night,
-      p.pay_type, p.afp_name, p.afp_pct, p.health_pct, p.contract_kind, id).run();
+      p.pay_type, p.afp_name, p.afp_pct, p.health_pct, p.contract_kind,
+      f.pay_basis, f.rate_hour, f.salary, f.week_hours, id).run();
     if (b.password) {
       const pw = String(b.password);
       if (pw.length < 8) throw new HttpError(400, "La contraseña debe tener al menos 8 caracteres.");
@@ -239,8 +245,12 @@ async function route(request, env, url) {
       s.pattern = pat;
     }
     if (b.cycle_start !== undefined) s.cycle_start = dateOrThrow(b.cycle_start, "Fecha de inicio inválida.");
-    if (b.schedule_mode !== undefined) s.schedule_mode = b.schedule_mode === "patron" ? "patron" : "auto";
-    for (const [k, max] of [["day_slots", 10], ["night_slots", 10], ["rest_after_night", 3]]) {
+    if (b.schedule_mode !== undefined) s.schedule_mode = ["patron", "semanal"].includes(b.schedule_mode) ? b.schedule_mode : "auto";
+    if (b.week_hours !== undefined) {
+      s.week_hours = cleanWeek(b.week_hours);
+      if (!JSON.parse(s.week_hours).some(Boolean)) throw new HttpError(400, "El horario semanal debe tener al menos un día de trabajo.");
+    }
+    for (const [k, max] of [["day_slots", 10], ["night_slots", 10], ["rest_after_night", 3], ["break_minutes", 180]]) {
       if (b[k] !== undefined) {
         const n = Number(b[k]);
         if (!Number.isInteger(n) || n < 0 || n > max) throw new HttpError(400, `El valor de ${k} debe ser un entero entre 0 y ${max}.`);
@@ -298,11 +308,17 @@ async function route(request, env, url) {
       await db.prepare("DELETE FROM overrides WHERE user_id = ? AND day = ?").bind(userId, day).run();
     } else {
       const shift = String(b.shift).toUpperCase();
-      if (!["D", "N", "L"].includes(shift)) throw new HttpError(400, "Turno inválido.");
+      if (!["D", "N", "L", "T"].includes(shift)) throw new HttpError(400, "Turno inválido.");
+      let hours = null;
+      if (shift === "T" && b.hours !== undefined && b.hours !== null && b.hours !== "") {
+        hours = Number(b.hours);
+        if (!Number.isFinite(hours) || hours <= 0 || hours > 24) throw new HttpError(400, "Las horas deben estar entre 0 y 24.");
+        hours = Math.round(hours * 100) / 100;
+      }
       await db.prepare(
-        `INSERT INTO overrides (user_id, day, shift, note) VALUES (?, ?, ?, ?)
-         ON CONFLICT(user_id, day) DO UPDATE SET shift = excluded.shift, note = excluded.note`
-      ).bind(userId, day, shift, str(b.note, 120)).run();
+        `INSERT INTO overrides (user_id, day, shift, hours, note) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(user_id, day) DO UPDATE SET shift = excluded.shift, hours = excluded.hours, note = excluded.note`
+      ).bind(userId, day, shift, hours, str(b.note, 120)).run();
     }
     return json({ ok: true });
   }
@@ -347,7 +363,25 @@ function userFields(b) {
     start_date: isDate(b.start_date) ? b.start_date : today(),
     rate_day: rate(b.rate_day),
     rate_night: rate(b.rate_night),
+    pay_basis: ["hora", "mensual"].includes(b.pay_basis) ? b.pay_basis : "turno",
+    rate_hour: rate(b.rate_hour),
+    salary: rate(b.salary),
+    week_hours: b.week_hours ? cleanWeek(b.week_hours) : "",
   };
+}
+
+// Semana de 7 tramos "HH:MM-HH:MM" (o "" si ese día no se trabaja), lunes a domingo.
+function cleanWeek(v) {
+  let w;
+  try { w = typeof v === "string" ? JSON.parse(v) : v; } catch { throw new HttpError(400, "Horario semanal inválido."); }
+  if (!Array.isArray(w) || w.length !== 7) throw new HttpError(400, "Horario semanal inválido.");
+  const hhmm = /^([01]\d|2[0-3]):[0-5]\d$/;
+  return JSON.stringify(w.map((x) => {
+    if (!x) return "";
+    const [a, b2] = String(x).split("-");
+    if (!hhmm.test(a || "") || !hhmm.test(b2 || "") || a === b2) throw new HttpError(400, `Tramo horario inválido: ${x}`);
+    return `${a}-${b2}`;
+  }));
 }
 
 function payFields(b) {

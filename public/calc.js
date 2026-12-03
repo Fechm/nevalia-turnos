@@ -1,6 +1,51 @@
 // Cálculos de turnos y remuneraciones (sin dependencias, usable en navegador y Node).
 
-export const SHIFT_LABEL = { D: "Día", N: "Noche", L: "Libre" };
+export const SHIFT_LABEL = { D: "Día", N: "Noche", L: "Libre", T: "Trabaja" };
+
+// ---------- Horario semanal (oficina) ----------
+// Semana como arreglo de 7 textos, lunes a domingo: "09:00-18:00" o "" si es libre.
+export const DEFAULT_WEEK = ["09:00-18:00", "09:00-18:00", "09:00-18:00", "09:00-18:00", "09:00-18:00", "", ""];
+export function parseWeek(v, fallback = DEFAULT_WEEK) {
+  try {
+    const w = typeof v === "string" ? (v ? JSON.parse(v) : null) : v;
+    if (Array.isArray(w) && w.length === 7) return w.map((x) => (typeof x === "string" && /^\d\d:\d\d-\d\d:\d\d$/.test(x) ? x : ""));
+  } catch { /* usa el respaldo */ }
+  return fallback.slice();
+}
+const toMin = (t) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
+// Horas de un tramo "HH:MM-HH:MM". La colación se descuenta en jornadas de más de 5 horas.
+export function spanHours(range, breakMin = 0) {
+  if (!range) return 0;
+  const [a, b] = range.split("-");
+  let mins = toMin(b) - toMin(a);
+  if (mins <= 0) mins += 24 * 60;
+  if (mins > 300) mins -= breakMin;
+  return Math.max(0, Math.round((mins / 60) * 100) / 100);
+}
+export const fmtHours = (h) => (Math.round(h * 100) / 100).toLocaleString("es-CL", { maximumFractionDigits: 2 });
+// Semana que aplica a una persona: la suya si tiene horario propio, si no la del equipo.
+export const weekOf = (user, ctx) => (user.week_hours ? parseWeek(user.week_hours, ctx.week) : ctx.week);
+// Horas de trabajo de la persona ese día (0 si no trabaja).
+export function hoursOf(user, n, ctx) {
+  const { shift, override } = shiftOf(user, n, ctx);
+  if (shift !== "T") return 0;
+  if (override && override.hours !== null && override.hours !== undefined && override.hours !== "") return Number(override.hours) || 0;
+  return spanHours(weekOf(user, ctx)[weekday(n)], ctx.breakMin) || 8;
+}
+// Resumen legible de una semana: "lun–jue 09:00–18:00 · vie 09:00–14:00"
+export function weekSummary(week) {
+  const D = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"];
+  const out = [];
+  for (let i = 0; i < 7; ) {
+    let j = i;
+    while (j + 1 < 7 && week[j + 1] === week[i]) j++;
+    if (week[i]) out.push(`${D[i]}${j > i ? "–" + D[j] : ""} ${week[i].replace("-", "–")}`);
+    i = j + 1;
+  }
+  return out.join(" · ") || "Sin días de trabajo";
+}
+// Forma de pago efectiva en modo semanal: por hora o sueldo mensual.
+export const payBasis = (user, ctx) => (ctx.mode !== "semanal" ? "turno" : user.pay_basis === "mensual" ? "mensual" : "hora");
 
 // Tabla del Impuesto Único de Segunda Categoría (mensual, en UTM): [hasta, factor, rebaja]
 export const IUSC_TABLE = [
@@ -39,7 +84,11 @@ export function makeContext(settings, overrides, team = []) {
   const holidays = new Set(String(settings.holidays || "").split(/\s+/).filter(Boolean));
   const ov = new Map();
   const ovByDay = new Map();
+  const weekly = settings.schedule_mode === "semanal";
   for (const o of overrides || []) {
+    // Cada modo usa sus propios cambios: "T" (trabaja) es del horario semanal; "D"/"N" de los turnos.
+    // Si un equipo cambia de modo, los cambios del otro modo quedan guardados pero no se aplican.
+    if (weekly ? o.shift === "D" || o.shift === "N" : o.shift === "T") continue;
     ov.set(`${o.user_id}|${o.day}`, o);
     const n = dayNum(o.day);
     if (!ovByDay.has(n)) ovByDay.set(n, []);
@@ -47,7 +96,9 @@ export function makeContext(settings, overrides, team = []) {
   }
   const int = (v, def) => (Number.isFinite(Number(v)) && v !== "" ? Math.max(0, Math.round(Number(v))) : def);
   return {
-    mode: settings.schedule_mode === "patron" ? "patron" : "auto",
+    mode: ["patron", "semanal"].includes(settings.schedule_mode) ? settings.schedule_mode : "auto",
+    week: parseWeek(settings.week_hours),
+    breakMin: int(settings.break_minutes, 60),
     pattern: settings.pattern,
     cycleStart: dayNum(settings.cycle_start),
     daySlots: int(settings.day_slots, 1),
@@ -68,6 +119,12 @@ export function makeContext(settings, overrides, team = []) {
 // Turno planificado (sin mirar el cambio puntual de ESE día; en modo automático
 // los cambios de días anteriores sí influyen, porque el reparto se recalcula desde ellos).
 export function plannedShift(user, n, ctx) {
+  if (ctx.mode === "semanal") {
+    if (user.start_date && n < dayNum(user.start_date)) return null;
+    if (!user.active || !user.in_rotation) return null;
+    if (ctx.holidays.has(dayStr(n))) return "L";
+    return weekOf(user, ctx)[weekday(n)] ? "T" : "L";
+  }
   if (ctx.mode === "auto") {
     if (n < ctx.cycleStart) return null;
     ensureSchedule(ctx, n);
@@ -95,7 +152,7 @@ export function scheduleGaps(ctx, from, to) {
 // Reglas que rompería asignar `shift` a `user` el día n (para avisar en cambios manuales).
 export function ruleIssues(user, n, shift, ctx) {
   const out = [];
-  if (shift !== "D" && shift !== "N") return out;
+  if (ctx.mode === "semanal" || (shift !== "D" && shift !== "N")) return out;
   for (let k = 1; k <= ctx.restAfterNight; k++) {
     if (shiftOf(user, n - k, ctx).shift === "N") {
       out.push(`Hizo noche el ${fmtDay(n - k, { dow: true })} y ese turno termina a la mañana siguiente: le corresponde descanso.`);
@@ -115,6 +172,7 @@ export function ruleIssues(user, n, shift, ctx) {
 
 // ¿El turno de este día rompe el descanso después de una noche?
 export function breaksRest(user, n, ctx) {
+  if (ctx.mode === "semanal") return false;
   const s = shiftOf(user, n, ctx).shift;
   if (s !== "D" && s !== "N") return false;
   for (let k = 1; k <= ctx.restAfterNight; k++) if (shiftOf(user, n - k, ctx).shift === "N") return true;
@@ -225,7 +283,32 @@ export function isHoliday(n, ctx) {
 
 // Bruto devengado día a día en [from, to] (números de día, inclusive)
 export function grossByDay(user, from, to, ctx) {
-  const out = { days: [], countD: 0, countN: 0, countHoliday: 0, gross: 0 };
+  const out = { days: [], countD: 0, countN: 0, countWork: 0, hours: 0, countHoliday: 0, gross: 0 };
+  const basis = payBasis(user, ctx);
+  if (basis !== "turno") {
+    const start = user.start_date ? dayNum(user.start_date) : -Infinity;
+    for (let n = Math.max(from, start); n <= to; n++) {
+      const { shift } = shiftOf(user, n, ctx);
+      const h = shift === "T" ? hoursOf(user, n, ctx) : 0;
+      const hol = h > 0 && isHoliday(n, ctx);
+      let amount;
+      if (basis === "mensual") {
+        // Sueldo fijo: se devenga por día calendario (sueldo ÷ días del mes), trabaje o no ese día.
+        const s = dayStr(n);
+        amount = (Number(user.salary) || 0) / daysInMonth(Number(s.slice(0, 4)), Number(s.slice(5, 7)));
+      } else {
+        amount = h * (Number(user.rate_hour) || 0) * (hol ? 1 + ctx.holidayPct / 100 : 1);
+      }
+      if (!h && !amount) continue;
+      out.days.push({ n, shift: h ? "T" : shift, hours: h, holiday: hol, amount });
+      if (h) { out.countWork++; out.hours += h; }
+      if (hol) out.countHoliday++;
+      out.gross += amount;
+    }
+    out.gross = Math.round(out.gross);
+    out.hours = Math.round(out.hours * 100) / 100;
+    return out;
+  }
   for (let n = from; n <= to; n++) {
     const { shift } = shiftOf(user, n, ctx);
     if (shift !== "D" && shift !== "N") continue;
@@ -234,6 +317,7 @@ export function grossByDay(user, from, to, ctx) {
     const amount = Math.round(base * (hol ? 1 + ctx.holidayPct / 100 : 1));
     out.days.push({ n, shift, holiday: hol, amount });
     if (shift === "D") out.countD++; else out.countN++;
+    out.countWork++;
     if (hol) out.countHoliday++;
     out.gross += amount;
   }
@@ -288,7 +372,7 @@ export function periodSummary(user, from, to, ctx) {
   if (user.pay_type === "contrato") {
     for (const k of ["afp", "salud", "cesantia", "impuesto"]) deductions[k] ??= 0;
   } else deductions.retencion ??= 0;
-  return { ...detail, deductions, net, from, to };
+  return { ...detail, deductions, net: Math.round(net), from, to };
 }
 
 // ---------- Rangos de período ----------
