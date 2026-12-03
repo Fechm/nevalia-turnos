@@ -4,6 +4,7 @@ import {
   monthlyDeductions, grossByDay, scheduleGaps, ruleIssues, breaksRest,
   parseWeek, spanHours, fmtHours, weekOf, hoursOf, weekSummary, payBasis, plannedHours, hourValue,
 } from "./calc.js";
+import { startTour, tourActive } from "./tour.js";
 
 // ---------- Utilidades ----------
 const app = document.getElementById("app");
@@ -112,6 +113,7 @@ const ICON = {
   up: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 15l-6-6-6 6"/></svg>',
   down: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>',
   edit: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
+  help: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2.7-3 4.5"/><circle cx="12" cy="18.2" r=".6" fill="currentColor"/></svg>',
   close: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>',
 };
 
@@ -228,6 +230,7 @@ function renderShell() {
         <div><div class="brand-name">Nevalia Turnos</div><div class="brand-sub">${esc(state.data.settings.team_name)}</div></div></a>
       <div class="who">
         <div class="who-text"><b>${esc(state.data.me.name)}</b><span>${admin ? "Administrador" : "Integrante"}</span></div>
+        <button type="button" class="help-btn" id="help" aria-label="Ver el tutorial" title="Ver el tutorial">${ICON.help}</button>
         <span class="avatar" aria-hidden="true">${esc(initials(state.data.me.name))}</span>
         <button class="btn sm ghost" id="logout">Salir</button></div>
     </header>
@@ -238,8 +241,96 @@ function renderShell() {
     <main class="content" id="view"></main>
   </div>`;
   $("#logout").onclick = logout;
+  $("#help").onclick = () => runTour();
   const view = $("#view");
   ({ resumen: viewResumen, calendario: viewCalendario, pagos: viewPagos, equipo: viewEquipo, ajustes: viewAjustes })[state.view](view);
+  if (!tourActive() && !tourSeen()) setTimeout(() => { if (state.data && !tourActive() && !tourSeen()) runTour(); }, 400);
+}
+
+// ---------- Tutorial ----------
+const tourKey = () => `nt-tour-v1-${state.data?.me.id}`;
+function tourSeen() { try { return localStorage.getItem(tourKey()) === "1"; } catch { return true; } }
+function markTourSeen() { try { localStorage.setItem(tourKey(), "1"); } catch { /* sin almacenamiento: no se repite en esta sesión */ } }
+
+function tourSteps() {
+  const admin = isAdmin();
+  const off = office();
+  const me = state.data.me;
+  const name = me.name.split(" ")[0];
+  const S = (view, target, title, text, extra = {}) => ({ view, target, title, text, ...extra });
+  const steps = [
+    S(null, null, `Hola, ${name}. Te damos la bienvenida a Nevalia Turnos`,
+      admin ? "En un minuto te mostramos lo principal: el calendario, cuánto gana cada persona, cómo registrar pagos y cómo armar tu equipo. Puedes omitirlo cuando quieras y volver a verlo con el botón de ayuda."
+            : "En un minuto te mostramos lo principal: tu calendario, cuánto ganas y lo que te han pagado. Puedes omitirlo cuando quieras y volver a verlo con el botón de ayuda."),
+    S("resumen", ".nav", "Las secciones de la app",
+      "Desde esta barra te mueves entre Resumen, Calendario, Pagos" + (admin ? ", Equipo" : "") + " y Ajustes. En el teléfono está abajo; en el computador, a la izquierda.", { fixed: true }),
+    S("resumen", ".period-bar", "Elige el período",
+      "Revisa un mes, una quincena o una semana. Con las flechas avanzas o retrocedes, y con «Hoy» vuelves al período actual."),
+    S("resumen", ".stats", admin ? "Los números de cada persona" : "Tus números",
+      (off ? (admin ? "Bruto según horas o sueldo, " : "Bruto según tus horas o tu sueldo, ") : (admin ? "Bruto según los turnos hechos, " : "Bruto según tus turnos, ")) + "líquido estimado después de descuentos, lo pagado en el período y lo que queda por pagar a hoy."
+      + (admin ? " Con «Ver a» eliges de qué integrante ver el resumen." : "")),
+    S("calendario", ".month", admin ? "El calendario de cada persona" : "Tu calendario",
+      off ? "Cada día muestra las horas que te tocan según el horario semanal. Un punto naranjo marca un día con cambios: horas distintas, vacaciones o permisos."
+          : "D es turno de día, N de noche y L libre. Un punto naranjo marca un cambio de turno; los feriados aparecen en rojo.",
+      { prepare: () => { state.cal.mode = "mio"; } }),
+    S("calendario", ".team-grid", "Todo el equipo, día a día",
+      admin ? (off ? "Toca una casilla para cambiar las horas de alguien ese día, marcar un día libre o un permiso sin goce."
+                   : "Toca una casilla para cambiar el turno de alguien ese día: reemplazos, cambios entre compañeros o permisos.")
+            : (off ? "Mira quién trabaja cada día y en qué horario." : "Mira quién está de turno cada día del mes."),
+      { prepare: () => { state.cal.mode = "equipo"; } }),
+  ];
+  if (admin) steps.push(S("calendario", "#absence", "Ausencias de varios días",
+    "Registra vacaciones, permisos o licencias médicas de una vez, indicando desde y hasta qué fecha.",
+    { prepare: () => { state.cal.mode = "equipo"; } }));
+  steps.push(S("calendario", "#print-team", "Calendario en PDF",
+    "Descarga el calendario del mes para imprimirlo o compartirlo por WhatsApp o correo.",
+    { prepare: () => { state.cal.mode = "equipo"; } }));
+  steps.push(admin
+    ? S("pagos", "#pay-new", "Registra los pagos",
+        "Anota cada pago con su monto líquido y fecha. La app lleva el saldo de cada persona: cuánto ganó y cuánto falta por pagarle.")
+    : S("pagos", ".stats", "Tus pagos",
+        "Aquí ves los pagos que te han registrado, lo que has ganado a la fecha y cuánto queda por pagarte."));
+  if (admin) {
+    steps.push(S("equipo", "#add-member", "Arma tu equipo",
+      "Crea la cuenta de cada integrante con una contraseña temporal y su forma de pago. Puedes nombrar a varios administradores."));
+    steps.push(S("equipo", "#view > .panel", off ? "El horario del equipo" : "Las reglas del calendario",
+      off ? "Resumen del horario semanal y las horas de cada persona. Cada integrante puede tener un horario propio."
+          : "Cómo se reparten los turnos entre las personas de la rotación. Las reglas se cambian en Ajustes.",
+      { mobileTarget: "#view > .panel .panel-head" }));
+    steps.push(S("ajustes", ".subtabs", "Ajustes del equipo",
+      "Configura el tipo de calendario (turnos rotativos u horario de oficina), las remuneraciones, los feriados y tu propia cuenta.",
+      { prepare: () => { state.ajTab = "cuenta"; } }));
+  } else {
+    steps.push(S("ajustes", "#me-pay", "Tu forma de pago",
+      "Indica si emites boleta de honorarios o tienes contrato, con tu AFP y salud, para que el líquido estimado sea exacto."));
+  }
+  steps.push(S(null, "#help", "Listo, ya conoces lo principal",
+    "Cuando quieras repasar, toca este botón y el tutorial parte de nuevo.", { fixed: true }));
+  return steps;
+}
+
+function runTour() {
+  const startView = state.view;
+  const startCal = state.cal.mode;
+  const startTab = state.ajTab;
+  startTour(tourSteps(), {
+    go: (step) => {
+      if (step.prepare) step.prepare();
+      if (step.view) {
+        state.view = step.view;
+        if (location.hash.slice(1) !== step.view) history.replaceState(null, "", "#" + step.view);
+        renderShell();
+      }
+    },
+    onEnd: () => {
+      markTourSeen();
+      state.cal.mode = startCal; state.ajTab = startTab;
+      state.view = startView;
+      if (location.hash.slice(1) !== startView) history.replaceState(null, "", "#" + startView);
+      renderShell();
+      window.scrollTo(0, 0);
+    },
+  });
 }
 
 function personPicker(id) {
@@ -1245,11 +1336,15 @@ function ajCuenta(root, me) {
       </div>`,
       '<button class="btn" type="submit">Cambiar contraseña</button>')}
 
+    ${card("tour-card-aj", "Tutorial", "Un recorrido corto por las funciones principales de la app.",
+      '<div><button class="btn" type="button" id="aj-tour">Ver tutorial</button></div>', "")}
+
     ${standalone ? "" : card("install-card", "Instalar en el teléfono", "Ábrela desde la pantalla de inicio, como cualquier aplicación.",
       state.installPrompt ? '<div><button class="btn primary" type="button" id="install">Instalar app</button></div>'
         : isIOS ? '<p class="small">En iPhone: abre esta página en <b>Safari</b>, toca <b>Compartir</b> y elige <b>Agregar a pantalla de inicio</b>.</p>'
         : '<p class="small">En Android: abre esta página en <b>Chrome</b>, toca el menú <b>⋮</b> y elige <b>Instalar aplicación</b> o <b>Agregar a pantalla principal</b>.</p>', "")}`;
 
+  $("#aj-tour", root).onclick = () => runTour();
   const mp = $("#me-pay", root);
   bindPayFields(mp);
   const preview = () => {
