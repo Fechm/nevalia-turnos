@@ -46,6 +46,17 @@ export function weekSummary(week) {
 }
 // Forma de pago efectiva en modo semanal: por hora o sueldo mensual.
 export const payBasis = (user, ctx) => (ctx.mode !== "semanal" ? "turno" : user.pay_basis === "mensual" ? "mensual" : "hora");
+// Horas que el horario le asigna ese día, sin mirar cambios puntuales (0 si es libre o feriado).
+export const plannedHours = (user, n, ctx) =>
+  (plannedShift(user, n, ctx) === "T" ? spanHours(weekOf(user, ctx)[weekday(n)], ctx.breakMin) : 0);
+export const weeklyHours = (user, ctx) => weekOf(user, ctx).reduce((a, r) => a + spanHours(r, ctx.breakMin), 0);
+// Valor de la hora ordinaria. Con sueldo mensual se usa la fórmula chilena:
+// sueldo ÷ 30 × 28 ÷ (jornada semanal × 4).
+export function hourValue(user, ctx) {
+  if (payBasis(user, ctx) === "hora") return Number(user.rate_hour) || 0;
+  const w = weeklyHours(user, ctx);
+  return w ? ((Number(user.salary) || 0) * 28) / (30 * 4 * w) : 0;
+}
 
 // Tabla del Impuesto Único de Segunda Categoría (mensual, en UTM): [hasta, factor, rebaja]
 export const IUSC_TABLE = [
@@ -99,6 +110,7 @@ export function makeContext(settings, overrides, team = []) {
     mode: ["patron", "semanal"].includes(settings.schedule_mode) ? settings.schedule_mode : "auto",
     week: parseWeek(settings.week_hours),
     breakMin: int(settings.break_minutes, 60),
+    overtimePct: Number.isFinite(Number(settings.overtime_pct)) && settings.overtime_pct !== "" && settings.overtime_pct !== undefined ? Number(settings.overtime_pct) : 50,
     pattern: settings.pattern,
     cycleStart: dayNum(settings.cycle_start),
     daySlots: int(settings.day_slots, 1),
@@ -283,30 +295,50 @@ export function isHoliday(n, ctx) {
 
 // Bruto devengado día a día en [from, to] (números de día, inclusive)
 export function grossByDay(user, from, to, ctx) {
-  const out = { days: [], countD: 0, countN: 0, countWork: 0, hours: 0, countHoliday: 0, gross: 0 };
+  const out = { days: [], countD: 0, countN: 0, countWork: 0, hours: 0, countHoliday: 0, gross: 0,
+    extraHours: 0, extraAmount: 0, unpaidDays: 0, unpaidAmount: 0 };
   const basis = payBasis(user, ctx);
   if (basis !== "turno") {
+    // Horario semanal. Horas extra = las trabajadas por sobre el horario de ese día
+    // (un sábado o un feriado trabajado son extra completos), con recargo de horas extra.
+    // Por hora: las horas normales en feriado llevan el recargo de feriado; si una hora es extra
+    // y feriado a la vez, se aplica el mayor de los dos recargos (no se suman).
+    // Sueldo mensual: se devenga por día calendario (sueldo ÷ días del mes), salvo los días
+    // marcados sin goce; las horas extra se pagan aparte al valor hora legal.
     const start = user.start_date ? dayNum(user.start_date) : -Infinity;
+    const hv = hourValue(user, ctx);
+    const otPct = ctx.overtimePct;
     for (let n = Math.max(from, start); n <= to; n++) {
-      const { shift } = shiftOf(user, n, ctx);
+      const { shift, override } = shiftOf(user, n, ctx);
       const h = shift === "T" ? hoursOf(user, n, ctx) : 0;
+      const planned = plannedHours(user, n, ctx);
+      const extra = Math.max(0, h - planned);
       const hol = h > 0 && isHoliday(n, ctx);
-      let amount;
+      let amount, extraAmount, unpaid = 0;
       if (basis === "mensual") {
-        // Sueldo fijo: se devenga por día calendario (sueldo ÷ días del mes), trabaje o no ese día.
         const s = dayStr(n);
-        amount = (Number(user.salary) || 0) / daysInMonth(Number(s.slice(0, 4)), Number(s.slice(5, 7)));
+        const daily = (Number(user.salary) || 0) / daysInMonth(Number(s.slice(0, 4)), Number(s.slice(5, 7)));
+        unpaid = override && override.shift === "L" && Number(override.unpaid) && planned > 0 ? daily : 0;
+        extraAmount = extra * hv * (1 + otPct / 100);
+        amount = daily - unpaid + extraAmount;
       } else {
-        amount = h * (Number(user.rate_hour) || 0) * (hol ? 1 + ctx.holidayPct / 100 : 1);
+        extraAmount = extra * hv * (1 + Math.max(otPct, hol ? ctx.holidayPct : 0) / 100);
+        amount = (h - extra) * hv * (hol ? 1 + ctx.holidayPct / 100 : 1) + extraAmount;
       }
-      if (!h && !amount) continue;
-      out.days.push({ n, shift: h ? "T" : shift, hours: h, holiday: hol, amount });
+      if (!h && !amount && !unpaid) continue;
+      out.days.push({ n, shift: h ? "T" : shift, hours: h, extra, holiday: hol, amount, unpaid });
       if (h) { out.countWork++; out.hours += h; }
       if (hol) out.countHoliday++;
+      if (unpaid) { out.unpaidDays++; out.unpaidAmount += unpaid; }
+      out.extraHours += extra;
+      out.extraAmount += extraAmount;
       out.gross += amount;
     }
     out.gross = Math.round(out.gross);
     out.hours = Math.round(out.hours * 100) / 100;
+    out.extraHours = Math.round(out.extraHours * 100) / 100;
+    out.extraAmount = Math.round(out.extraAmount);
+    out.unpaidAmount = Math.round(out.unpaidAmount);
     return out;
   }
   for (let n = from; n <= to; n++) {

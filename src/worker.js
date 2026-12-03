@@ -10,6 +10,7 @@ export const DEFAULT_SETTINGS = {
   schedule_mode: "auto",        // auto = generador por reglas · patron = patrón fijo · semanal = horario de oficina
   week_hours: JSON.stringify(["09:00-18:00", "09:00-18:00", "09:00-18:00", "09:00-18:00", "09:00-18:00", "", ""]),
   break_minutes: "60",          // colación no pagada en jornadas de más de 5 horas
+  overtime_pct: "50",           // recargo de horas extra (horario semanal)
   day_slots: "1",               // personas en cada turno de día
   night_slots: "1",             // personas en cada turno de noche
   rest_after_night: "1",        // días libres obligatorios después de una noche
@@ -136,7 +137,7 @@ async function route(request, env, url) {
       : await db.prepare("SELECT * FROM payments WHERE user_id = ? ORDER BY pay_date DESC, id DESC").bind(me.id).all()
     ).results;
     const overrides = (await db.prepare(
-      "SELECT o.user_id, o.day, o.shift, o.hours, o.note FROM overrides o JOIN users u ON u.id = o.user_id WHERE u.team_id = ?"
+      "SELECT o.user_id, o.day, o.shift, o.hours, o.unpaid, o.note FROM overrides o JOIN users u ON u.id = o.user_id WHERE u.team_id = ?"
     ).bind(teamId).all()).results;
     return json({ me: { ...me, offset: offsets[me.id] ?? null }, settings, team, payments, overrides });
   }
@@ -263,7 +264,7 @@ async function route(request, env, url) {
       if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(b.day_start))) throw new HttpError(400, "Hora de inicio inválida (usa HH:MM).");
       s.day_start = String(b.day_start);
     }
-    for (const k of ["shift_hours", "retencion_pct", "utm", "holiday_pct"]) {
+    for (const k of ["shift_hours", "retencion_pct", "utm", "holiday_pct", "overtime_pct"]) {
       if (b[k] !== undefined) {
         const n = Number(b[k]);
         if (!Number.isFinite(n) || n < 0) throw new HttpError(400, `Valor inválido en ${k}.`);
@@ -315,12 +316,38 @@ async function route(request, env, url) {
         if (!Number.isFinite(hours) || hours <= 0 || hours > 24) throw new HttpError(400, "Las horas deben estar entre 0 y 24.");
         hours = Math.round(hours * 100) / 100;
       }
+      const unpaid = shift === "L" && b.unpaid ? 1 : 0;
       await db.prepare(
-        `INSERT INTO overrides (user_id, day, shift, hours, note) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(user_id, day) DO UPDATE SET shift = excluded.shift, hours = excluded.hours, note = excluded.note`
-      ).bind(userId, day, shift, hours, str(b.note, 120)).run();
+        `INSERT INTO overrides (user_id, day, shift, hours, unpaid, note) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id, day) DO UPDATE SET shift = excluded.shift, hours = excluded.hours, unpaid = excluded.unpaid, note = excluded.note`
+      ).bind(userId, day, shift, hours, unpaid, str(b.note, 120)).run();
     }
     return json({ ok: true });
+  }
+
+  // Ausencia por rango (vacaciones, permisos, licencias): marca libres los días indicados,
+  // o borra todos los cambios de la persona entre dos fechas.
+  if (path === "/api/overrides/range" && method === "POST") {
+    const b = await body(request);
+    const userId = await ownUser(b.user_id);
+    const from = dateOrThrow(b.from, "Fecha de inicio inválida.");
+    const to = dateOrThrow(b.to, "Fecha de término inválida.");
+    if (to < from) throw new HttpError(400, "La fecha de término es anterior a la de inicio.");
+    if ((Date.parse(to) - Date.parse(from)) / 86400000 > 366) throw new HttpError(400, "El rango no puede superar un año.");
+    if (b.clear) {
+      const r = await db.prepare("DELETE FROM overrides WHERE user_id = ? AND day BETWEEN ? AND ?").bind(userId, from, to).run();
+      return json({ ok: true, changed: r.meta.changes });
+    }
+    const days = Array.isArray(b.days) ? [...new Set(b.days)] : [];
+    for (const d of days) if (!isDate(d) || d < from || d > to) throw new HttpError(400, `Día fuera del rango: ${d}`);
+    if (!days.length) throw new HttpError(400, "No hay días que marcar en ese rango.");
+    const unpaid = b.unpaid ? 1 : 0;
+    const note = str(b.note, 120);
+    await db.batch(days.map((d) => db.prepare(
+      `INSERT INTO overrides (user_id, day, shift, hours, unpaid, note) VALUES (?, ?, 'L', NULL, ?, ?)
+       ON CONFLICT(user_id, day) DO UPDATE SET shift = 'L', hours = NULL, unpaid = excluded.unpaid, note = excluded.note`
+    ).bind(userId, d, unpaid, note)));
+    return json({ ok: true, changed: days.length });
   }
 
   throw new HttpError(404, "Ruta no encontrada.");

@@ -10,6 +10,9 @@ Sistema de **4to turno**: calendario rotativo justo, cálculo de remuneraciones 
 - **Equipo:** el administrador agrega integrantes con usuario y contraseña temporal, valor del turno de día y de noche, y fecha de ingreso.
 - **Calendario automático por reglas:** cubre todos los turnos de día y de noche, da descanso después de una noche y reparte parejo. También existe el modo de patrón fijo (ej. `DDNNLLLL`). Los cambios puntuales de turno se registran tocando la celda, y la app avisa si rompen el descanso.
 - **Horario semanal (oficina):** para equipos de lunes a viernes u otro horario fijo. Se define el horario por día (con días más cortos), la colación no pagada y, si alguien trabaja distinto, su horario propio. Feriados libres; permisos, vacaciones o días con otras horas se marcan tocando la celda. Pago por hora trabajada o sueldo mensual fijo.
+  - Horas extra: las que pasan el horario del día se pagan con recargo (50 % por defecto). Con sueldo mensual, al valor hora legal: sueldo ÷ 30 × 28 ÷ (horas semanales × 4).
+  - Permisos sin goce: se descuenta el día del sueldo mensual (sueldo ÷ días del mes).
+- **Ausencias por rango:** en Calendario → Equipo, «Registrar ausencia» marca vacaciones, permisos o licencias de varios días de una vez (en horario semanal, sólo los días hábiles de su horario) y también permite quitar los cambios de un rango.
 - **Remuneraciones por período** (día, semana, quincena, mes, año):
   - Honorarios: bruto − retención (15,25 % en 2026, configurable).
   - Contrato: bruto − AFP − salud − seguro de cesantía (0,6 % si es indefinido) − impuesto único de segunda categoría (tabla en UTM). Los descuentos se calculan sobre el mes completo y se prorratean.

@@ -2,7 +2,7 @@ import {
   SHIFT_LABEL, AFPS, dayNum, dayStr, weekday, todayStr, daysInMonth, makeContext, shiftOf, plannedShift,
   isHoliday, periodSummary, periodRange, shiftPeriod, periodLabel, PERIODS, fmtDay, monthName, dowShort, clp,
   monthlyDeductions, grossByDay, scheduleGaps, ruleIssues, breaksRest,
-  parseWeek, spanHours, fmtHours, weekOf, hoursOf, weekSummary, payBasis,
+  parseWeek, spanHours, fmtHours, weekOf, hoursOf, weekSummary, payBasis, plannedHours, hourValue,
 } from "./calc.js";
 
 // ---------- Utilidades ----------
@@ -298,9 +298,14 @@ const workLabel = (g) => office()
   ? `${g.countWork} día${g.countWork === 1 ? "" : "s"} · ${fmtHours(g.hours)} h`
   : `${g.countD} día · ${g.countN} noche`;
 // Lo que va en una celda del calendario: D, N, L o las horas de ese día
-const cellText = (u, n, shift) => (shift === "T" ? fmtHours(hoursOf(u, n, state.data.ctx)) : shift || "");
+function cellText(u, n, shift) {
+  const ctx = state.data.ctx;
+  if (shift === "T") return fmtHours(hoursOf(u, n, ctx));
+  if (shift === "L" && ctx.mode === "semanal" && Number(ctx.overrides.get(`${u.id}|${dayStr(n)}`)?.unpaid)) return "SG";
+  return shift || "";
+}
 const legendHTML = () => office()
-  ? '<span><i class="chip T">8</i>Horas de trabajo</span><span><i class="chip L">L</i>Libre</span>'
+  ? '<span><i class="chip T">8</i>Horas de trabajo</span><span><i class="chip L">L</i>Libre</span><span><i class="chip L">SG</i>Sin goce</span>'
   : '<span><i class="chip D">D</i>Día</span><span><i class="chip N">N</i>Noche</span><span><i class="chip L">L</i>Libre</span>';
 
 const DAY_NAMES = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
@@ -389,8 +394,11 @@ function viewResumen(root) {
     <section class="panel">
       <div class="panel-head"><h2>Detalle del período</h2>${isAdmin() ? `<button class="btn sm primary" id="res-pay">Registrar pago</button>` : ""}</div>
       <div class="lines">
-        ${basis === "hora" ? `<div><span>${fmtHours(s.hours)} horas × ${clp(u.rate_hour)} (${s.countWork} días)</span><span>${clp(s.gross)}</span></div>`
-          : basis === "mensual" ? `<div><span>Sueldo de ${clp(u.salary)}, proporcional a los días del período (${s.countWork} días trabajados, ${fmtHours(s.hours)} h)</span><span>${clp(s.gross)}</span></div>`
+        ${basis === "hora" ? `<div><span>${fmtHours(s.hours - s.extraHours)} horas × ${clp(u.rate_hour)} (${s.countWork} días)</span><span>${clp(s.gross - s.extraAmount)}</span></div>
+          ${s.extraHours ? `<div><span>Horas extra: ${fmtHours(s.extraHours)} h con recargo de ${esc(ctx.overtimePct)} %</span><span>${clp(s.extraAmount)}</span></div>` : ""}`
+          : basis === "mensual" ? `<div><span>Sueldo de ${clp(u.salary)}, proporcional a los días del período (${s.countWork} días trabajados, ${fmtHours(s.hours)} h)</span><span>${clp(s.gross - s.extraAmount + s.unpaidAmount)}</span></div>
+          ${s.unpaidDays ? `<div><span>Permiso sin goce: ${s.unpaidDays} día(s)</span><span class="neg">−${clp(s.unpaidAmount)}</span></div>` : ""}
+          ${s.extraHours ? `<div><span>Horas extra: ${fmtHours(s.extraHours)} h × ${clp(hourValue(u, ctx))} valor hora, con recargo de ${esc(ctx.overtimePct)} %</span><span>${clp(s.extraAmount)}</span></div>` : ""}`
           : `<div><span>Turnos de día × ${s.countD}</span><span>${clp(s.days.filter((d) => d.shift === "D").reduce((a, d) => a + d.amount, 0))}</span></div>
         <div><span>Turnos de noche × ${s.countN}</span><span>${clp(s.days.filter((d) => d.shift === "N").reduce((a, d) => a + d.amount, 0))}</span></div>`}
         ${s.countHoliday && basis !== "mensual" ? `<div class="muted small"><span>Incluye recargo de ${state.data.settings.holiday_pct}% en ${s.countHoliday} feriado(s)</span><span></span></div>` : ""}
@@ -500,6 +508,8 @@ function viewCalendario(root) {
   $$("[data-cmode]", root).forEach((b) => (b.onclick = () => { state.cal.mode = b.dataset.cmode; renderShell(); }));
   const pt = $("#print-team", root);
   if (pt) pt.onclick = () => printTeamCalendar(first, last);
+  const ab = $("#absence", root);
+  if (ab) ab.onclick = () => openAbsenceDialog();
   $$("[data-cnav]", root).forEach((b) => (b.onclick = () => {
     const d = Number(b.dataset.cnav);
     state.cal.anchor = d === 0 ? TODAY() : d > 0 ? last + 1 : first - 1;
@@ -539,6 +549,7 @@ function teamCalendar(first, last) {
   <section class="panel">
     <div class="panel-head"><h2>${off ? "Horario del equipo" : "Turnos del equipo"}</h2>
       <div class="row">${admin ? `<span class="muted small">${off ? "Toca una celda para registrar un permiso, vacaciones u otro horario" : "Toca una celda para registrar un cambio de turno"}</span>` : ""}
+      ${admin ? '<button type="button" class="btn sm" id="absence">Registrar ausencia</button>' : ""}
       <button type="button" class="btn sm primary" id="print-team">Descargar PDF</button></div></div>
     <div class="scroll-x"><table class="team-grid ${admin ? "editable" : ""}">
       <thead><tr><th class="name">Persona</th>${days.map((n) => `<th class="${isHoliday(n, ctx) ? "hol" : ""} ${n === t0 ? "today" : ""}">${esc(dowShort(weekday(n)).slice(0, 2))}<br>${Number(dayStr(n).slice(8))}</th>`).join("")}</tr></thead>
@@ -561,8 +572,8 @@ function teamCalendar(first, last) {
   <section class="panel">
     <div class="panel-head"><h2>${off ? "Horas del mes" : "Reparto del mes"}</h2><span class="muted small">${off ? "Según el horario semanal y los cambios registrados" : auto ? "Turnos repartidos en partes iguales entre todos" : "Todos siguen el mismo patrón, desfasado en partes iguales"}</span></div>
     <div class="scroll-x"><table>
-      ${off ? `<thead><tr><th>Persona</th><th>Horario</th><th class="num">Días trabajados</th><th class="num">Horas</th></tr></thead>
-      <tbody>${stats.map(({ u, g }) => `<tr><td>${esc(u.name)}</td><td class="small">${u.week_hours ? esc(weekSummary(weekOf(u, ctx))) : '<span class="muted">El del equipo</span>'}</td><td class="num">${g.countWork}</td><td class="num"><b>${fmtHours(g.hours)}</b></td></tr>`).join("")}</tbody>`
+      ${off ? `<thead><tr><th>Persona</th><th>Horario</th><th class="num">Días trabajados</th><th class="num">Horas</th><th class="num">Extra</th><th class="num">Sin goce</th></tr></thead>
+      <tbody>${stats.map(({ u, g }) => `<tr><td>${esc(u.name)}</td><td class="small">${u.week_hours ? esc(weekSummary(weekOf(u, ctx))) : '<span class="muted">El del equipo</span>'}</td><td class="num">${g.countWork}</td><td class="num"><b>${fmtHours(g.hours)}</b></td><td class="num">${g.extraHours ? fmtHours(g.extraHours) + " h" : "—"}</td><td class="num">${g.unpaidDays ? g.unpaidDays + " día(s)" : "—"}</td></tr>`).join("")}</tbody>`
       : `<thead><tr><th>Persona</th><th class="num">Días</th><th class="num">Noches</th><th class="num">Feriados</th><th class="num">Total turnos</th></tr></thead>
       <tbody>${stats.map(({ u, g }) => `<tr><td>${esc(u.name)}</td><td class="num">${g.countD}</td><td class="num">${g.countN}</td><td class="num">${g.countHoliday}</td><td class="num"><b>${g.countD + g.countN}</b></td></tr>`).join("")}</tbody>`}
     </table></div>
@@ -726,12 +737,13 @@ function weeklyRulesPanel(rot) {
         <div><span>Horario del equipo</span><span>${esc(weekSummary(ctx.week))}</span></div>
         <div><span>Horas a la semana</span><span>${fmtHours(weekTotal)} h</span></div>
         <div><span>Colación</span><span>${ctx.breakMin ? `${ctx.breakMin} min, no pagados, en jornadas de más de 5 horas` : "No se descuenta"}</span></div>
+        <div><span>Horas extra</span><span>Recargo de ${esc(ctx.overtimePct)} % sobre las horas que pasan el horario del día</span></div>
       </div>
-      <p class="small muted">Los feriados quedan libres. Quien tenga otro horario (media jornada, otros días) se configura en su ficha. Permisos, vacaciones o un día con otras horas se registran tocando la celda en Calendario → Equipo.</p>
+      <p class="small muted">Los feriados quedan libres. Quien tenga otro horario (media jornada, otros días) se configura en su ficha. En Calendario → Equipo: «Registrar ausencia» marca vacaciones, permisos o licencias de varios días, y tocar una celda cambia un día puntual.</p>
       ${!rot.length ? '<div class="notice">Agrega integrantes y márcalos como «Tiene horario» para armar el calendario.</div>'
         : `<div class="scroll-x"><table>
-        <thead><tr><th>Próximas 4 semanas</th><th>Horario</th><th class="num">Días</th><th class="num">Horas</th></tr></thead>
-        <tbody>${rows.map(({ u, g }) => `<tr><td>${esc(u.name)}</td><td class="small">${u.week_hours ? esc(weekSummary(weekOf(u, ctx))) : '<span class="muted">El del equipo</span>'}</td><td class="num">${g.countWork}</td><td class="num">${fmtHours(g.hours)}</td></tr>`).join("")}</tbody>
+        <thead><tr><th>Próximas 4 semanas</th><th>Horario</th><th class="num">Días</th><th class="num">Horas</th><th class="num">Extra</th></tr></thead>
+        <tbody>${rows.map(({ u, g }) => `<tr><td>${esc(u.name)}</td><td class="small">${u.week_hours ? esc(weekSummary(weekOf(u, ctx))) : '<span class="muted">El del equipo</span>'}</td><td class="num">${g.countWork}</td><td class="num">${fmtHours(g.hours)}</td><td class="num">${g.extraHours ? fmtHours(g.extraHours) : "—"}</td></tr>`).join("")}</tbody>
       </table></div>`}
     </section>`;
 }
@@ -975,6 +987,89 @@ function openPaymentDialog(userId, suggested) {
   });
 }
 
+// Ausencia de varios días seguidos: vacaciones, permisos o licencias de una vez.
+function openAbsenceDialog() {
+  const ctx = state.data.ctx;
+  const off = office();
+  const people = state.data.team.filter((u) => u.active && u.in_rotation);
+  if (!people.length) return toast("No hay personas en el calendario.", true);
+  const pid = people.some((u) => u.id === state.personId) ? state.personId : people[0].id;
+  const TYPES = ["Vacaciones", "Permiso", "Licencia médica", "Otro"];
+  let type = TYPES[0];
+  const dlg = openDialog("Registrar ausencia", `
+    <form class="form" id="abs-form">
+      <label class="field"><span>Persona</span><select id="abs-user" name="user_id">${people.map((u) => `<option value="${u.id}" ${u.id === pid ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select></label>
+      <div class="field"><span>Motivo</span><div class="seg" role="radiogroup" aria-label="Motivo">${TYPES.map((t) =>
+        `<button type="button" data-type="${t}" aria-pressed="${t === type}">${t}</button>`).join("")}</div></div>
+      <div class="form-grid">
+        <label class="field"><span>Desde</span><input type="date" id="abs-from" name="from" value="${todayStr()}" required></label>
+        <label class="field"><span>Hasta</span><input type="date" id="abs-to" name="to" value="${todayStr()}" required></label>
+      </div>
+      <label class="check" id="abs-unpaid-f"><input type="checkbox" id="abs-unpaid" name="unpaid"> Sin goce de sueldo (se descuentan esos días del sueldo)</label>
+      <label class="field"><span>Detalle (opcional)</span><input type="text" id="abs-detail" name="detail" maxlength="80" placeholder="Ej: Feriado legal 2026, folio de la licencia"></label>
+      <div id="abs-sum"></div>
+      <p class="error" role="alert"></p>
+      <div class="dlg-foot">
+        <button type="button" class="btn ghost danger left" id="abs-clear">Quitar cambios del rango</button>
+        <button type="button" class="btn" data-close>Cancelar</button>
+        <button type="submit" class="btn primary">Registrar</button>
+      </div>
+    </form>`);
+  const f = $("#abs-form", dlg);
+  const read = () => {
+    const u = state.data.byId.get(Number(f.elements.user_id.value));
+    const from = f.elements.from.value, to = f.elements.to.value;
+    if (!from || !to || to < from) return { u, from, to, days: [], span: 0, existing: 0 };
+    const a = dayNum(from), b = dayNum(to);
+    const days = [];
+    for (let n = a; n <= b && n - a <= 366; n++) if (!off || plannedShift(u, n, ctx) === "T") days.push(dayStr(n));
+    const existing = state.data.overrides.filter((o) => o.user_id === u.id && o.day >= from && o.day <= to).length;
+    return { u, from, to, days, span: b - a + 1, existing };
+  };
+  const show = () => {
+    const r = read();
+    $("#abs-unpaid-f", dlg).hidden = !(off && payBasis(r.u, ctx) === "mensual");
+    const box = $("#abs-sum", dlg);
+    if (!r.from || !r.to) { box.innerHTML = ""; return; }
+    if (r.to < r.from) { box.innerHTML = '<div class="notice warn small">La fecha «Hasta» es anterior a «Desde».</div>'; return; }
+    if (r.span > 367) { box.innerHTML = '<div class="notice warn small">El rango no puede superar un año.</div>'; return; }
+    const lines = [off
+      ? `Se marcarán <b>${r.days.length}</b> día(s) hábil(es) como libres, de ${r.span} día(s) del rango. Fines de semana, feriados y días fuera de su horario no cuentan.`
+      : `Se marcarán <b>${r.days.length}</b> día(s) como libres. Sus turnos se reparten entre los demás; los que no se puedan cubrir quedan en rojo.`];
+    if (r.existing) lines.push(`Reemplaza ${r.existing} cambio(s) ya registrado(s) en esas fechas.`);
+    box.innerHTML = `<div class="notice small">${lines.join("<br>")}</div>`;
+  };
+  f.addEventListener("input", show);
+  f.addEventListener("change", show);
+  $$("[data-type]", dlg).forEach((b) => (b.onclick = () => {
+    type = b.dataset.type;
+    $$("[data-type]", dlg).forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  }));
+  show();
+  f.addEventListener("submit", (e) => {
+    e.preventDefault();
+    submitting(f, async () => {
+      const r = read();
+      if (!r.from || !r.to || r.to < r.from) throw new Error("Revisa las fechas.");
+      if (!r.days.length) throw new Error("En ese rango no hay días de trabajo que marcar.");
+      const detail = f.elements.detail.value.trim();
+      const unpaid = off && payBasis(r.u, ctx) === "mensual" && f.elements.unpaid.checked;
+      const res = await api("POST", "/api/overrides/range", { user_id: r.u.id, from: r.from, to: r.to, days: r.days, unpaid, note: type + (detail ? `: ${detail}` : "") });
+      await loadData(); dlg.close(); renderShell();
+      toast(`Ausencia registrada para ${r.u.name}: ${res.changed} día(s) de ${type.toLowerCase()}`);
+    });
+  });
+  $("#abs-clear", dlg).onclick = () => {
+    const r = read();
+    if (!r.from || !r.to || r.to < r.from) { $(".error", f).textContent = "Revisa las fechas."; return; }
+    dlg.close();
+    confirmDialog("Quitar cambios del rango", `Se borrarán los ${r.existing} cambio(s) de ${r.u.name} entre el ${fmtDay(dayNum(r.from), { year: true })} y el ${fmtDay(dayNum(r.to), { year: true })}, y esos días vuelven a su horario o reparto normal.`, "Quitar", async () => {
+      const res = await api("POST", "/api/overrides/range", { user_id: r.u.id, from: r.from, to: r.to, clear: true });
+      await loadData(); renderShell(); toast(`${res.changed} cambio(s) quitado(s)`);
+    });
+  };
+}
+
 // Horario semanal: un día puntual con otras horas, o libre (permiso, vacaciones, licencia).
 function openOfficeDayDialog(userId, n) {
   const ctx = state.data.ctx;
@@ -995,18 +1090,29 @@ function openOfficeDayDialog(userId, n) {
       </div>
       <label class="field" id="ov-hours-f"><span>Horas trabajadas ese día</span>
         <div class="input-unit" style="max-width:200px"><input type="number" id="ov-hours" name="hours" min="0.5" max="24" step="0.5" value="${esc(defHours)}"><span>horas</span></div></label>
+      ${basis === "mensual" ? `<label class="check" id="ov-unpaid-f"><input type="checkbox" id="ov-unpaid" ${Number(cur.override?.unpaid) ? "checked" : ""}> Sin goce de sueldo (se descuenta el día del sueldo)</label>` : ""}
       <div id="ov-info"></div>
       <label class="field"><span>Motivo (opcional)</span><input type="text" id="ov-note" name="note" maxlength="120" value="${esc(cur.override?.note || "")}" placeholder="Ej: Vacaciones, permiso médico, recupera horas"></label>
       <p class="error" role="alert"></p>
       <div class="dlg-foot"><button type="button" class="btn" data-close>Cancelar</button><button type="submit" class="btn primary">Guardar</button></div>
     </form>`);
   const f = $("#ov-form", dlg);
+  const unpaidBox = $("#ov-unpaid", dlg);
   const show = () => {
     $("#ov-hours-f", dlg).hidden = chosen !== "T";
-    $("#ov-info", dlg).innerHTML = chosen === "L" && planned === "T"
-      ? `<div class="notice small">${basis === "mensual" ? "Tiene sueldo mensual: un día libre no le descuenta sueldo. Si es un permiso sin goce, ajústalo en el pago." : "Se le paga por hora: ese día no suma horas ni pago."}</div>`
-      : chosen === "T" && basis === "hora" && isHoliday(n, ctx) ? `<div class="notice small">Es feriado: esas horas se pagan con el recargo de ${esc(state.data.settings.holiday_pct)} %.</div>` : "";
+    if (unpaidBox) $("#ov-unpaid-f", dlg).hidden = !(chosen === "L" && planned === "T");
+    const extra = chosen === "T" ? Math.max(0, (Number(f.elements.hours.value) || 0) - plannedH) : 0;
+    const msgs = [];
+    if (chosen === "L" && planned === "T")
+      msgs.push(basis === "mensual"
+        ? (unpaidBox?.checked ? "Se descuenta este día del sueldo del mes." : "Con goce de sueldo: no se descuenta nada.")
+        : "Se le paga por hora: ese día no suma horas ni pago.");
+    if (extra > 0) msgs.push(`${fmtHours(extra)} h por sobre su horario: se pagan como horas extra, con recargo de ${esc(ctx.overtimePct)} %${isHoliday(n, ctx) && basis === "hora" ? ` (o el de feriado, si es mayor)` : ""}.`);
+    else if (chosen === "T" && basis === "hora" && isHoliday(n, ctx)) msgs.push(`Es feriado: esas horas se pagan con el recargo de ${esc(state.data.settings.holiday_pct)} %.`);
+    $("#ov-info", dlg).innerHTML = msgs.length ? `<div class="notice small">${msgs.map(esc).join("<br>")}</div>` : "";
   };
+  f.elements.hours.addEventListener("input", show);
+  unpaidBox?.addEventListener("change", show);
   show();
   $$("[data-shift]", dlg).forEach((b) => (b.onclick = () => {
     chosen = b.dataset.shift;
@@ -1016,7 +1122,7 @@ function openOfficeDayDialog(userId, n) {
   f.addEventListener("submit", (e) => {
     e.preventDefault();
     submitting(f, async () => {
-      await api("PUT", "/api/overrides", { user_id: userId, day: dayStr(n), shift: chosen || null, hours: chosen === "T" ? f.elements.hours.value : null, note: f.elements.note.value });
+      await api("PUT", "/api/overrides", { user_id: userId, day: dayStr(n), shift: chosen || null, hours: chosen === "T" ? f.elements.hours.value : null, unpaid: chosen === "L" && !!unpaidBox?.checked, note: f.elements.note.value });
       await loadData(); dlg.close(); renderShell(); toast("Horario actualizado");
     });
   });
@@ -1255,7 +1361,8 @@ function ajRemuneraciones(root) {
     `<div class="set-list">
       ${setRow("Retención de honorarios", "2026: 15,25 % · 2027: 16 % · 2028: 17 %", numInput("st-ret", "retencion_pct", s.retencion_pct, 'step="0.01" min="0" max="40"', "%"))}
       ${setRow("Valor de la UTM", 'Para el impuesto único de quienes tienen contrato. Actualízalo cada mes en <a href="https://www.sii.cl/valores_y_fechas/utm/utm2026.htm" target="_blank" rel="noopener">sii.cl</a>.', numInput("st-utm", "utm", s.utm, 'min="0" step="1"', "$"))}
-      ${setRow("Recargo por trabajar un feriado", "Se suma al valor del turno", numInput("st-hol", "holiday_pct", s.holiday_pct, 'min="0" max="300" step="1"', "%"))}
+      ${setRow("Recargo por trabajar un feriado", office() ? "Se suma al valor de las horas trabajadas en feriado" : "Se suma al valor del turno", numInput("st-hol", "holiday_pct", s.holiday_pct, 'min="0" max="300" step="1"', "%"))}
+      ${office() ? setRow("Recargo de horas extra", "Horas trabajadas por sobre el horario de ese día (en Chile, al menos 50 %). Con sueldo mensual se pagan al valor hora legal: sueldo ÷ 30 × 28 ÷ (horas semanales × 4).", numInput("st-ot", "overtime_pct", s.overtime_pct ?? 50, 'min="0" max="300" step="1"', "%")) : ""}
       ${setRow("Domingos con recargo", "Pagar los domingos igual que un feriado", `<label class="switch"><input type="checkbox" id="st-sun" name="sunday_is_holiday" ${s.sunday_is_holiday === "1" ? "checked" : ""}><span>${s.sunday_is_holiday === "1" ? "Sí" : "No"}</span></label>`)}
     </div>`,
     '<button class="btn primary" type="submit">Guardar</button>');
