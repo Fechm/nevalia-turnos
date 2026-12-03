@@ -41,7 +41,8 @@ export default {
     const url = new URL(request.url);
     // Siempre por HTTPS: la cookie de sesión es Secure y por http:// el navegador no la guarda
     // (se creaba la cuenta pero quedaba "sesión expirada"). 308 conserva el método (POST incluido).
-    const local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
+    // En `wrangler dev` la URL llega reescrita al dominio real: se reconoce por LOCAL_DEV (archivo .dev.vars, no se sube).
+    const local = env.LOCAL_DEV === "1" || url.hostname === "localhost" || url.hostname === "127.0.0.1";
     if (url.protocol === "http:" && !local) {
       url.protocol = "https:";
       return Response.redirect(url.toString(), 308);

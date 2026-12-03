@@ -32,10 +32,11 @@ Sistema de **4to turno**: calendario rotativo justo, cálculo de remuneraciones 
 ```powershell
 npm install
 npm run db:local
+"LOCAL_DEV=1" | Out-File -Encoding ascii .dev.vars
 npm run dev
 ```
 
-Abre http://127.0.0.1:8787
+Abre http://127.0.0.1:8787. El archivo `.dev.vars` (no se sube) evita que el Worker redirija a https:// en local: en producción todo lo que llega por http:// se redirige, porque la cookie de sesión sólo viaja por HTTPS.
 
 ## Desplegar
 
