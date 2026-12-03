@@ -39,7 +39,20 @@ const USER_PUBLIC_FIELDS =
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
+    // Siempre por HTTPS: la cookie de sesión es Secure y por http:// el navegador no la guarda
+    // (se creaba la cuenta pero quedaba "sesión expirada"). 308 conserva el método (POST incluido).
+    const local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
+    if (url.protocol === "http:" && !local) {
+      url.protocol = "https:";
+      return Response.redirect(url.toString(), 308);
+    }
+    if (!url.pathname.startsWith("/api/")) {
+      const res = await env.ASSETS.fetch(request);
+      if (local) return res;
+      const out = new Response(res.body, res);
+      out.headers.set("strict-transport-security", "max-age=31536000");
+      return out;
+    }
     try {
       return await route(request, env, url);
     } catch (err) {
