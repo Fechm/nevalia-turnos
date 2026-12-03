@@ -34,7 +34,7 @@ export const DEFAULT_SETTINGS = {
 
 const USER_PUBLIC_FIELDS =
   "id, team_id, username, name, role, in_rotation, orden, active, start_date, rate_day, rate_night, " +
-  "pay_type, afp_name, afp_pct, health_pct, contract_kind, pay_basis, rate_hour, salary, week_hours, must_change_pw";
+  "pay_type, afp_name, afp_pct, health_pct, contract_kind, pay_basis, rate_hour, salary, week_hours, must_change_pw, tour_seen";
 
 export default {
   async fetch(request, env) {
@@ -161,6 +161,12 @@ async function route(request, env, url) {
     const { hash, salt } = await hashPassword(next);
     await db.prepare("UPDATE users SET pass_hash = ?, salt = ?, must_change_pw = 0 WHERE id = ?")
       .bind(hash, salt, me.id).run();
+    return json({ ok: true });
+  }
+
+  // Tutorial: se marca visto al terminarlo u omitirlo, para que no vuelva a aparecer solo en otro dispositivo.
+  if (path === "/api/me/tour" && method === "POST") {
+    await db.prepare("UPDATE users SET tour_seen = 1 WHERE id = ?").bind(me.id).run();
     return json({ ok: true });
   }
 

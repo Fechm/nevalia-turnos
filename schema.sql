@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS users (
   salary          INTEGER NOT NULL DEFAULT 0,   -- sueldo bruto mensual (CLP)
   week_hours      TEXT NOT NULL DEFAULT '',     -- horario propio (JSON de 7 tramos); vacío = el del equipo
   must_change_pw  INTEGER NOT NULL DEFAULT 0,
+  tour_seen       INTEGER NOT NULL DEFAULT 0,   -- ya vio el tutorial (se muestra solo una vez por persona)
   created_at      TEXT NOT NULL DEFAULT (datetime('now'))
 );
 

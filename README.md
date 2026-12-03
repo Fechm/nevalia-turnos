@@ -19,7 +19,7 @@ Sistema de **4to turno**: calendario rotativo justo, cálculo de remuneraciones 
   - Recargo configurable en feriados (feriados de Chile 2026–2027 precargados).
 - **Pagos:** el administrador registra los pagos y la app muestra el saldo por pagar a la fecha (líquido ganado − pagado).
 - **Acceso:** cada integrante sólo ve sus propios montos y pagos; ve el calendario del equipo sin montos.
-- **Tutorial guiado** (`public/tour.js`): la primera vez que alguien entra, un recorrido resalta cada sección y la explica, con Omitir, Anterior y Siguiente (también flechas del teclado, Esc y deslizar en el teléfono). Los pasos cambian según el rol y el tipo de horario. Se repite con el botón «?» de la cabecera o en Ajustes → Cuenta → Ver tutorial. Que ya se vio se guarda en el navegador (`localStorage`, clave `nt-tour-v1-<id>`); para mostrarlo de nuevo a todos tras un cambio grande, sube la versión de la clave.
+- **Tutorial guiado** (`public/tour.js`): la primera vez que alguien entra, un recorrido resalta cada sección y la explica, con Omitir, Anterior y Siguiente (también flechas del teclado, Esc y deslizar en el teléfono). Los pasos cambian según el rol y el tipo de horario. Después sólo se repite si la persona lo pide: botón «?» de la cabecera o Ajustes → Cuenta → Ver tutorial. Que ya se vio se guarda en la cuenta (`users.tour_seen`), así que no vuelve a aparecer solo en otro teléfono o computador; para mostrarlo de nuevo a todos tras un cambio grande: `UPDATE users SET tour_seen = 0`.
 
 ## Arquitectura
 

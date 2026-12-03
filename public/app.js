@@ -248,9 +248,13 @@ function renderShell() {
 }
 
 // ---------- Tutorial ----------
-const tourKey = () => `nt-tour-v1-${state.data?.me.id}`;
-function tourSeen() { try { return localStorage.getItem(tourKey()) === "1"; } catch { return true; } }
-function markTourSeen() { try { localStorage.setItem(tourKey(), "1"); } catch { /* sin almacenamiento: no se repite en esta sesión */ } }
+// Se guarda en la cuenta: aparece solo una vez por persona, en cualquier dispositivo. Después, sólo si la persona lo pide.
+function tourSeen() { return !!Number(state.data?.me.tour_seen); }
+function markTourSeen() {
+  if (!state.data || tourSeen()) return;
+  state.data.me.tour_seen = 1;
+  api("POST", "/api/me/tour").catch(() => { if (state.data) state.data.me.tour_seen = 0; });
+}
 
 function tourSteps() {
   const admin = isAdmin();
