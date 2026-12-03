@@ -1,4 +1,4 @@
-﻿{
+{
   "name": "nevalia-turnos",
   "version": "1.0.0",
   "private": true,
@@ -8,8 +8,7 @@
     "dev": "wrangler dev",
     "db:local": "wrangler d1 execute nevalia-turnos --local --file schema.sql",
     "db:remote": "wrangler d1 execute nevalia-turnos --remote --file schema.sql",
-    "deploy": "wrangler deploy",
-    "icons": "node scripts/make-icons.mjs"
+    "deploy": "wrangler deploy"
   },
   "devDependencies": {
     "wrangler": "^4.20.0"
