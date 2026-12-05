@@ -1117,6 +1117,7 @@ const REGIONES_SII = [[15, "Arica y Parinacota"], [1, "Tarapacá"], [2, "Antofag
   [11, "Aysén"], [12, "Magallanes"]];
 const comunaPorCodigo = new Map(COMUNAS_SII.map(([c, r, n]) => [c, { codigo: c, region: r, nombre: n }]));
 const comunaBonita = (n) => n.toLowerCase().replace(/(^|[\s'-])\S/g, (x) => x.toUpperCase());
+const rutBonito = (r) => String(r || "").replace(/^(\d+)-/, (_, c) => `${Number(c).toLocaleString("es-CL")}-`);
 const emiteBoletas = () => state.data.me.pay_type !== "contrato";
 
 function glosaDelPeriodo(s, from, to) {
@@ -1135,7 +1136,7 @@ function boletasPanel() {
     ${list.length ? `<div class="scroll-x"><table>
       <thead><tr><th>Folio</th><th>Fecha</th><th>Receptor</th><th>Detalle</th><th class="num">Total</th><th></th></tr></thead>
       <tbody>${list.map((b) => `<tr><td><b>${b.folio}</b></td><td>${esc(fmtDay(dayNum(b.fecha_boleta), { year: true }))}</td>
-        <td>${esc(b.receptor_nombre)}<br><span class="muted small">${esc(b.receptor_rut)}</span></td>
+        <td>${esc(b.receptor_nombre)}<br><span class="muted small">${esc(rutBonito(b.receptor_rut))}</span></td>
         <td style="white-space:normal">${esc(b.glosa)}</td><td class="num">${clp(b.monto)}${b.retencion ? `<br><span class="muted small">retenido ${clp(b.retencion)}</span>` : ""}</td>
         <td>${b.tiene_pdf ? `<a class="btn sm ghost" href="/api/boletas/${b.id}/pdf" target="_blank" rel="noopener">PDF</a>` : ""}</td></tr>`).join("")}</tbody>
     </table></div>` : `<p class="empty">Emite aquí tu boleta de honorarios electrónica: la app arma el monto y el detalle del período y la emite en el SII con tu Clave Tributaria, que no se guarda.</p>`}
@@ -1163,7 +1164,7 @@ function receptorFields(r = {}) {
       <label class="field"><span>Nombre o razón social</span><input type="text" name="nombre" value="${esc(r.nombre || "")}" maxlength="50" required placeholder="Ej: Clínica Norte SpA"></label>
       <label class="field full"><span>Domicilio</span><input type="text" name="domicilio" value="${esc(r.domicilio || "")}" maxlength="100" required placeholder="Ej: Av. Providencia 1234"></label>
       <label class="field"><span>Región</span><select data-region>${REGIONES_SII.map(([n, l]) => `<option value="${n}" ${n === region ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
-      <label class="field"><span>Comuna</span><select name="comuna" required>${comunasDe(region)}</select></label>
+      <label class="field"><span>Comuna</span><select name="comuna" required>${comuna ? "" : '<option value="">Elige la comuna</option>'}${comunasDe(region)}</select></label>
     </div>
     <div class="field"><span>¿Quién retiene el impuesto?</span>
       <div class="choice" role="radiogroup">
@@ -1175,7 +1176,7 @@ function bindReceptorFields(box) {
   const reg = $("[data-region]", box), com = $('[name="comuna"]', box);
   reg.onchange = () => {
     const r = Number(reg.value);
-    com.innerHTML = COMUNAS_SII.filter(([, rr]) => rr === r).sort((x, y) => x[2].localeCompare(y[2]))
+    com.innerHTML = '<option value="">Elige la comuna</option>' + COMUNAS_SII.filter(([, rr]) => rr === r).sort((x, y) => x[2].localeCompare(y[2]))
       .map(([c, , n]) => `<option value="${c}">${esc(comunaBonita(n))}</option>`).join("");
   };
 }
@@ -1185,35 +1186,63 @@ function openBoletaDialog({ from, to, monto, glosa }) {
   let clave = "";
   let paso = "datos";
   let revision = null;
-  const dlg = openDialog("Emitir boleta de honorarios", `<div class="boleta-steps" aria-hidden="true"><span data-s="datos">Datos</span><span data-s="sii">Acceso SII</span><span data-s="vista">Vista previa</span></div><div id="bol-body"></div>`);
+  const dlg = openDialog("Emitir boleta de honorarios", `<ol class="steps" aria-label="Pasos">${[["datos", "Datos"], ["sii", "Acceso SII"], ["vista", "Vista previa"]]
+      .map(([k, l], i) => `<li data-s="${k}"><i>${i + 1}</i><span>${l}</span></li>`).join("")}</ol><div id="bol-body"></div>`);
+  dlg.classList.add("dlg-boleta");
   dlg.addEventListener("close", () => { clave = ""; });
   const body = $("#bol-body", dlg);
   const datos = { receptor_id: state.data.receptores?.[0]?.id ?? "", fecha: todayStr(), monto, glosa, desde: dayStr(from), hasta: dayStr(to) };
-  const setStep = (s) => { paso = s; $$("[data-s]", dlg).forEach((el) => el.classList.toggle("on", el.dataset.s === s)); };
+  const ORDEN = ["datos", "sii", "vista"];
+  const setStep = (s) => {
+    paso = s;
+    $$("[data-s]", dlg).forEach((el) => {
+      const i = ORDEN.indexOf(el.dataset.s), k = ORDEN.indexOf(s);
+      el.classList.toggle("on", i === k); el.classList.toggle("done", i < k);
+      if (i === k) el.setAttribute("aria-current", "step"); else el.removeAttribute("aria-current");
+    });
+  };
+  const miles = (v) => (String(v).replace(/\D/g, "") ? Number(String(v).replace(/\D/g, "")).toLocaleString("es-CL") : "");
 
   const showDatos = () => {
     setStep("datos");
     const recs = state.data.receptores || [];
+    const actual = recs.find((r) => String(r.id) === String(datos.receptor_id)) || recs[0];
+    const com = actual ? comunaPorCodigo.get(Number(actual.comuna)) : null;
     body.innerHTML = `<form class="form" id="bol-datos">
-      <div class="field"><span>Receptor (a quién se la emites)</span>
-        <div class="row">${recs.length ? `<select name="receptor_id" style="flex:1;min-width:200px">${recs.map((r) => `<option value="${r.id}" ${String(r.id) === String(datos.receptor_id) ? "selected" : ""}>${esc(r.nombre)} · ${esc(r.rut)}</option>`).join("")}</select>
-          <button type="button" class="btn sm ghost" id="rec-edit">Editar</button>` : ""}
-          <button type="button" class="btn sm" id="rec-new">${recs.length ? "Otro receptor" : "Agregar receptor"}</button></div>
-        ${recs.length ? "" : '<small>Agrega la clínica, hospital o empresa que te paga. Queda guardada para las próximas boletas.</small>'}</div>
-      <div class="form-grid">
-        <label class="field"><span>Fecha de la boleta</span><input type="date" name="fecha" value="${esc(datos.fecha)}" required><small>El SII acepta fechas del mes en curso.</small></label>
-        <label class="field"><span>Monto total (bruto)</span><div class="input-unit"><input type="number" name="monto" min="1" max="99999999" step="1" value="${esc(datos.monto)}" required><span>$</span></div></label>
+      <div class="field"><span>Receptor</span>
+        ${recs.length ? `<div class="rec-card">
+            <div class="rec-pick">
+              ${recs.length > 1 ? `<select name="receptor_id" aria-label="Receptor">${recs.map((r) => `<option value="${r.id}" ${r === actual ? "selected" : ""}>${esc(r.nombre)}</option>`).join("")}</select>`
+                : `<input type="hidden" name="receptor_id" value="${actual.id}"><b>${esc(actual.nombre)}</b>`}
+              <small>RUT ${esc(rutBonito(actual.rut))} · ${esc(actual.domicilio)}${com ? ", " + esc(comunaBonita(com.nombre)) : ""} · ${actual.retiene ? "retiene el receptor" : "retienes tú"}</small>
+            </div>
+            <div class="rec-actions"><button type="button" class="btn sm ghost" id="rec-edit">Editar</button><button type="button" class="btn sm ghost" id="rec-new">+ Otro</button></div>
+          </div>`
+        : `<button type="button" class="rec-empty" id="rec-new"><b>+ Agregar receptor</b><span>La clínica, hospital o empresa que te paga. Queda guardada para las próximas boletas.</span></button>`}
       </div>
-      <label class="field"><span>Detalle de la prestación</span><input type="text" name="glosa" maxlength="100" value="${esc(datos.glosa)}" required><small><span id="glosa-n">${datos.glosa.length}</span>/100 caracteres</small></label>
+      <div class="form-grid">
+        <label class="field"><span>Fecha de la boleta</span><input type="date" name="fecha" value="${esc(datos.fecha)}" required><small>Del mes en curso, como pide el SII.</small></label>
+        <label class="field"><span>Monto total (bruto)</span><div class="input-money"><b>$</b><input type="text" inputmode="numeric" name="monto" value="${esc(miles(datos.monto))}" required autocomplete="off"></div><small>Calculado con tus turnos del período.</small></label>
+      </div>
+      <label class="field"><span>Detalle de la prestación</span><input type="text" name="glosa" maxlength="100" value="${esc(datos.glosa)}" required><small class="counter"><span id="glosa-n">${datos.glosa.length}</span>/100</small></label>
       <p class="error" role="alert"></p>
       <div class="dlg-foot"><button type="button" class="btn" data-close>Cancelar</button><button type="submit" class="btn primary" ${recs.length ? "" : "disabled"}>Continuar</button></div>
     </form>`;
     const f = $("#bol-datos", body);
     f.elements.glosa.oninput = () => { $("#glosa-n", f).textContent = f.elements.glosa.value.length; };
+    f.elements.monto.oninput = (e) => { const el = e.target; el.value = miles(el.value); };
+    const sel = f.elements.receptor_id;
+    if (sel && sel.tagName === "SELECT") sel.onchange = () => { Object.assign(datos, formData(f)); showDatos(); };
     $("#rec-new", f).onclick = () => { Object.assign(datos, formData(f)); showReceptor(null); };
     const ed = $("#rec-edit", f);
     if (ed) ed.onclick = () => { Object.assign(datos, formData(f)); showReceptor(recs.find((r) => String(r.id) === f.elements.receptor_id.value)); };
-    f.addEventListener("submit", (e) => { e.preventDefault(); Object.assign(datos, formData(f)); datos.monto = Number(datos.monto); showClave(); });
+    f.addEventListener("submit", (e) => {
+      e.preventDefault();
+      Object.assign(datos, formData(f));
+      datos.monto = Number(String(datos.monto).replace(/\D/g, ""));
+      if (!datos.monto) { $(".error", f).textContent = "Escribe el monto de la boleta."; return; }
+      showClave();
+    });
   };
 
   const showReceptor = (r) => {
@@ -1319,7 +1348,7 @@ function openBoletaDialog({ from, to, monto, glosa }) {
   };
 
   const showListo = (b) => {
-    $$("[data-s]", dlg).forEach((el) => el.classList.add("on"));
+    $$("[data-s]", dlg).forEach((el) => { el.classList.remove("on"); el.classList.add("done"); el.removeAttribute("aria-current"); });
     body.innerHTML = `<div class="form" style="text-align:center">
       <div class="bol-ok">✓</div>
       <h3 style="margin:0">Boleta N° ${b.folio} emitida</h3>
