@@ -1,0 +1,313 @@
+<!-- capturada desde: https://loa.sii.cl/cgi_IMT/TMBECN_ConfirmaTimbrajeContrib.cgi -->
+<html><head>
+<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1">
+<title>BOLETA DE HONORARIOS ELECTRONICA</title>
+<link rel="stylesheet" href="/IMT/GLB_estilos.css" type="text/css">
+<script src="https://zeus.sii.cl/admin/barranav.js" type="text/javascript"></script><script type="text/javascript" src="https://zeus.sii.cl/AUT2000/js/ajaxutils.js"></script>
+<script type="text/javascript" src="https://zeus.sii.cl/AUT2000/js/validaUtil.js"></script>
+<script type="text/javascript" src="https://zeus.sii.cl/admin/js/GLB_links.js"></script>
+<script type="text/javascript" src="https://zeus.sii.cl/admin/js/asistente_calculos_renta.js"></script>
+<script src="https://zeusr.sii.cl/admin/js/encuestas.js"></script>
+
+<script type="text/javascript" src="/AUT2000/js/validaUtil.js">/*---*/</script>
+<script type="text/javascript" src="/AUT2000/js/manejaAutenticacion.js"></script>
+<script type="text/javascript" src="/IMT/js/GLB_links.js"></script>
+<script type="text/javascript" src="/IMT/js/GLB_Util.js">/*---*/</script>
+<script type="text/javascript" src="/IMT/js/GLB_comunas.js">/*---*/</script>
+<script type="text/javascript" src="/IMT/js/TMBECN_Emision.js">/*---*/</script>
+<script type="text/javascript" src="/IMT/js/GLB_ManejoCookies.js">/*---*/</script>
+
+<script type="text/javascript">
+<!-- Control Back-Refresh -->
+if (getCookie(BCK_TMBECN))
+    redireccion(IDX_TMBECN);
+<!-- Control Back-Refresh -->
+
+function verificacion_destinatario() {
+  if (xml_values['uso_destinatario']=='SI') {
+     alert('Señor Contribuyente: \nEl rut de destinatario ingresado no se encuentra registrado en nuestras bases de datos,  y por lo tanto se utilizará el nombre de destinatario ingresado.');
+  }
+
+  if (xml_values['sin_destinatario']=='SI') {
+     alert('Señor Contribuyente: \nRevise cuidadosamente los datos de la boleta que ha ingresado, ya que al emitir una boleta sin antecedentes del destinatario, el plazo de anulación es restringido.');
+  }
+}
+
+</script>
+
+
+
+<script type="">
+var xml_values = new Array();
+
+xml_values['apellido_materno']    = "PRUEBA";
+xml_values['apellido_paterno']    = "DE";
+xml_values['email_contribuyente'] = "PROFESIONAL@EJEMPLO.CL";
+xml_values['nombres']             = "PROFESIONAL";
+xml_values['nombres_apellidos']   = xml_values['nombres'] +' '+ xml_values['apellido_paterno'] +' '+ xml_values['apellido_materno']
+
+
+xml_values['rut_arrastre']     = "11111111";
+xml_values['dv_arrastre']      = "1";
+xml_values['sin_destinatario'] = "NO";
+xml_values['id_domicilio']     = "900000001";
+xml_values['dia_boleta']       = "22";
+xml_values['mes_boleta']       = "11";
+xml_values['anio_boleta']      = "2026";
+xml_values['ACTIVIDADES_2DACAT_CTR'] = uppercase("OTRAS ACTIVIDADES DE SERVICIOS PERSONALES N.C.P., ");
+xml_values['muestra_glosa']    = "si";
+xml_values['glosa_actividad']  = uppercase("PSICOLOGO");
+
+
+xml_values['rut_destinatario']     = "22222222";
+xml_values['dv_destinatario']      = uppercase("2");
+xml_values['nombres_destinatario'] = uppercase("RECEPTOR DE PRUEBA ");
+xml_values['apellido_materno_destinatario'] = uppercase("");
+xml_values['apellido_paterno_destinatario'] = uppercase("");
+xml_values['nombres_apellidos_destinatario'] = xml_values['nombres_destinatario'] +' '+ xml_values['apellido_paterno_destinatario'] +' '+ xml_values['apellido_materno_destinatario']
+xml_values['rut_completo_destinatario'] = xml_values['rut_destinatario'] +'-'+xml_values['dv_destinatario']
+xml_values['domicilio_destinatario'] = uppercase("CALLE FALSA 123");
+xml_values['comuna_destinatario']    = uppercase("SANTIAGO");
+xml_values['tipo_retencion'] = "RETCONTRIBUYENTE";
+xml_values['descripcion']    = "CALLE FALSA 123";
+xml_values['desc_comuna']      = obtieneComuna(13101);
+xml_values['fono']             = " ";
+xml_values['fax']              = " ";
+xml_values['dia']              = "22";
+xml_values['mes']              = "11";
+xml_values['desc_mes']         = nombreMes("11");
+xml_values['ano']              = "2026";
+xml_values['es_sociedad_profesionales'] = "NO";
+xml_values['valor_tasa_variable'] = "15.25";
+xml_values['tiene_sobretasa'] = "NO";
+xml_values['dia_actual']       = "22";
+xml_values['mes_actual']       = "11";
+xml_values['anio_actual']      = "2026";
+xml_values['uso_destinatario'] = "NO";
+
+
+if (xml_values['es_sociedad_profesionales']=="SI") 
+    xml_values['tipo_retencion'] = "RETCONTRIBUYENTE";
+
+
+xml_values['Monto_Boleta']        = formatMiles("1000",".");
+xml_values['Monto_Retencion']     = formatMiles("153",".");
+xml_values['Monto_Liquido']       = formatMiles("847",".");
+xml_values['PorcentajeRetencion'] = "15.25";
+
+
+var arr_detalle_boleta = new Array();
+CantidadFilas=1
+    arr_detalle_boleta['desc_prestacion_1']  = uppercase("Servicios psicologicos");
+    arr_detalle_boleta['valor_prestacion_1'] = "1000";    
+    arr_detalle_boleta['valor_prestacion_miles_1'] =   formatMiles("1000",".");       
+</script>
+
+</head>
+<body link="#003399" onload="initkeys();verificacion_destinatario();">
+<div align="center">
+<center>
+  <table cellspacing="1" width="900" border="0">
+    <tbody><tr> 
+      <td align="left">
+        <script type="text/javascript">mostrar();</script>
+      </td>
+    </tr>
+  </tbody></table>
+  <table cellspacing="1" width="700" border="0">
+    <tbody><tr align="left"><td colspan="2">&nbsp;</td></tr>
+    <tr>  
+      <td colspan="2" align="right"> 
+        <p align="justify"><strong><font face="Arial" size="4">EMISION DE BOLETAS DE HONORARIOS ELECTRONICAS<br></font></strong>
+        <font face="Arial Helvetica, sans-serif" size="2">Si desea hacer alguna modificación antes de emitir el documento, puede volver atrás y corregir lo que usted necesite. Para confirmar y emitir la boleta definitiva debe pinchar el botón "Emitir Boleta de Honorarios
+        Electrónica", con ello se generará la Boleta de Honorarios Electrónica con la información que se muestra en siguiente formato previo.</font></p>
+      </td>
+    </tr>
+    <tr align="left"><td colspan="2"><hr></td></tr>
+	<tr align="left"> 
+      <td height="10" colspan="2"><div align="center"><font face="Arial, Helvetica, sans-serif"></font> 
+        <center>
+          <form name="formulario" method="post" action=""> 
+            <script type="text/javascript">
+              CampoOculto("dia_actual",xml_values['dia_actual']);
+              CampoOculto("cantidad_filas_ingreso",CantidadFilas);
+              CampoOculto("mes_actual",xml_values['mes_actual']);
+              CampoOculto("anio_actual",xml_values['anio_actual']);
+              CampoOculto("rut_arrastre",xml_values['rut_arrastre']);
+              CampoOculto("dv_arrastre" ,xml_values['dv_arrastre']);
+              CampoOculto("OptTipoRetencion" ,xml_values['tipo_retencion']);
+              CampoOculto("cantidad_filas_ingreso" ,xml_values['CantidadFilas']);
+              CampoOculto("cbo_domicilio" ,xml_values['id_domicilio']);
+              CampoOculto("cbo_dia_boleta" ,xml_values['dia']);
+              CampoOculto("cbo_mes_boleta" ,xml_values['mes']);
+              CampoOculto("cbo_anio_boleta" ,xml_values['ano']);
+              CampoOculto("txt_rut_destinatario" ,xml_values['rut_destinatario']);
+              CampoOculto("txt_dv_destinatario" ,xml_values['dv_destinatario']);
+              CampoOculto("txt_domicilio_destinatario" ,xml_values['domicilio_destinatario']);
+              CampoOculto("txt_comuna_destinatario" ,xml_values['comuna_destinatario']);
+              CampoOculto("hdn_muestra_glosa" ,xml_values['muestra_glosa']);
+              CampoOculto("hdn_glosa_actividad" ,xml_values['glosa_actividad']);
+              CampoOculto("sin_destinatario" ,xml_values['sin_destinatario']);
+              CampoOculto("txt_email_contribuyente",xml_values['email_contribuyente']);
+              CampoOculto("origen","SEPTIMO");
+              document.write('<br> <table width="100%" border="0" cellpadding="0" cellspacing="0">');
+              document.write('<tr align="left">  <td valign="top"> <table width="100%" border="0" cellpadding="0" cellSpacing="0">');
+              document.write('<tr align="left">  <td>  <table width="100%" border="0" cellspacing="0" cellpadding="0" >');
+              document.write('<tr align="left">   <td><div align="center"><font size="3" face="Arial, Helvetica, sans-serif"><strong>');
+              document.write(xml_values['nombres_apellidos']);
+              document.write('<\/strong><\/font><\/div><\/td> <td>&nbsp;<\/td>');
+              document.write('<td><div align="center"><font size="2" face="Arial, Helvetica, sans-serif"><strong>BOLETA  DE HONORARIOS ELECTRONICA<\/strong><\/font><\/div><\/td>');
+              document.write('<\/tr>  <tr align="left"> <td width="66%"><div align="center"><font size="2" face="Arial, Helvetica, sans-serif"><strong>RUT:');
+              document.write(xml_values['rut_arrastre']+'-'+ xml_values['dv_arrastre']);
+              document.write('<\/strong><\/font><\/div><\/td>  <td width="21%">&nbsp;<\/td>  <td width="33%">&nbsp;<\/td>');
+              document.write('<\/tr> <tr align="left"> <td><p align="center"><font size="2" face="Arial, Helvetica, sans-serif">GIRO(S):');
+              document.write(xml_values['ACTIVIDADES_2DACAT_CTR']);
+              document.write('<\/font><\/p>  <\/td> <td>&nbsp;<\/td> <td><div align="center"><font size="2" face="Arial, Helvetica, sans-serif">N&deg;....<\/font><\/div><\/td>  <\/tr>');
+              if (xml_values['muestra_glosa']=="si") {
+                 document.write('<tr align="left"><td><p align="center"><font size="3" face="Arial, Helvetica, sans-serif"><strong>');
+                 document.write(xml_values['glosa_actividad']);
+                 document.write('<\/strong><\/font><\/p><\/td><td>&nbsp;<\/td><td>&nbsp;<\/td><\/tr>');
+              }     
+              document.write('<tr align="left"> <td><div align="center"><font size="2" face="Arial, Helvetica, sans-serif">');
+              document.write(xml_values['descripcion'] +', '+ xml_values['desc_comuna']);
+              document.write('<\/font><\/div><\/td> <td>&nbsp;<\/td>  <td>&nbsp;<\/td> <\/tr>');
+              document.write('<tr align="left"> <td><div align="center"><font size="2" face="Arial, Helvetica, sans-serif">');
+              if (Trim(xml_values['fono'])!='')
+                 document.write('TELEFONO: '+xml_values['fono']);
+              document.write('<\/font><\/div><\/td>  <td>&nbsp;<\/td>   <td>&nbsp;<\/td>  <\/tr>  <tr align="left">  <td colspan="3">&nbsp;<\/td>');
+              document.write('<\/tr> <tr align="left">  <td colspan="3"><div align="right"><font size="2" face="Arial, Helvetica, sans-serif">  <b>Fecha:&nbsp;<\/b> ');
+              document.write(xml_values['dia']);
+              document.write(' de ');
+              document.write(xml_values['desc_mes']);
+              document.write(' de ');
+              document.write(xml_values['ano']);
+              document.write('<\/font><\/div><\/td>  <\/tr>   <tr align="left">  <td colspan="3">&nbsp;<\/td>');
+              document.write('<\/tr>  <\/table><\/td> <\/tr>  <tr align="left">  <td><table width="100%" border="0" cellspacing="0" cellpadding="0" >');
+            </script>
+
+
+ 
+            <script type="text/javascript">
+              document.write('<tr align="left"> <td width="73%"><font size="2" face="Arial, Helvetica, sans-serif"><b>Se&ntilde;or(es):<\/b>'); 
+              document.write(xml_values['nombres_apellidos_destinatario']);
+              CampoOculto('txt_nombres_destinatario',xml_values['nombres_apellidos_destinatario']);
+              document.write('<\/font><\/td>  <td width="27%"><div align="left"><font size="2" face="Arial, Helvetica, sans-serif"><b>Rut:<\/b>');
+              document.write(xml_values['rut_completo_destinatario']);
+              document.write('<\/font><\/div><\/td><\/tr><tr align="left"> <td><font size="2" face="Arial, Helvetica, sans-serif"><b>Domicilio:<\/b>');
+              document.write(xml_values['domicilio_destinatario']+', '+xml_values['comuna_destinatario']);
+              document.write('<\/font><\/td> <td>&nbsp;<\/td> <\/tr> <tr align="left"> <td>&nbsp;<\/td> <td>&nbsp;<\/td> <\/tr>');
+            </script>
+
+
+ 
+            <script type="text/javascript">
+              document.write('<tr align="left">  <td><font size="2" face="Arial, Helvetica, sans-serif">Por atenci&oacute;n profesional:<\/font><\/td>');
+              document.write('<td>&nbsp;<\/td> <\/tr><\/table><\/td>  <\/tr><tr align="left"> ');
+              document.write('<td> <table width="100%" border="1" cellspacing="0" cellpadding="0">');
+              CampoOculto("CantidadFilas",CantidadFilas);                            
+              for (i=1;i<=CantidadFilas;i++) {                            
+                document.write('<tr align="left">'); 
+                document.write("<td width='68%'>");
+                CampoOculto("desc_prestacion_"+ i,arr_detalle_boleta['desc_prestacion_'+i]);
+                CampoOculto("valor_prestacion_"+ i,arr_detalle_boleta['valor_prestacion_'+i]);
+                document.write("<font size='2' face='Arial, Helvetica, sans-serif'>"+ arr_detalle_boleta['desc_prestacion_'+i] +"<\/font><\/td>");
+                document.write("<td width='32%'><div align='right'><font size='2' face='Arial, Helvetica, sans-serif'>"+ arr_detalle_boleta['valor_prestacion_miles_'+i] +"<\/font><\/div><\/td>");
+                document.write('<\/tr>');
+              }
+              document.write('<\/table><\/td> <\/tr>  <tr align="left"> <td><table width="100%" border="0" cellspacing="0" cellpadding="0"> <tr align="left"> ');
+              document.write('<td width="68%"><div align="right"><font size="2" face="Arial, Helvetica, sans-serif"><strong>Total  Honorarios $:<\/strong><\/font><\/div><\/td>');
+              document.write('<td width="32%"> <table width="100%" border="1" cellpadding="0" cellspacing="0">');
+              document.write('<tr align="left">  <td><div align="right"><font size="2" face="Arial, Helvetica, sans-serif">');
+              document.write(xml_values['Monto_Boleta']);
+              document.write('<\/font><\/div><\/td> <\/tr> <\/table> <\/td> <\/tr>');
+              if (xml_values['tipo_retencion']=='RETRECEPTOR') {
+                 document.write('<tr align="left"><td><div align="right"><font size="2" face="Arial, Helvetica, sans-serif"><strong>'+ xml_values['PorcentajeRetencion'] +'% Impto. Retenido:<\/strong><\/font><\/div><\/td>');
+                 document.write('<td bordercolor="1"> <div align="right"> ');
+                 document.write('<table width="100%" border="1" cellspacing="0" cellpadding="0">');
+                 document.write('<tr align="left">');
+                 document.write('<td><div align="right"><font size="2" face="Arial, Helvetica, sans-serif">');
+                 document.write(xml_values['Monto_Retencion']);                                
+                 document.write('<\/font><\/div><\/td><\/tr><\/table><\/div><\/td><\/tr>');
+                 document.write('<tr align="left"> ');
+                 document.write('  <td><table width="100%" border="0" cellspacing="0" cellpadding="0">');
+                 document.write('      <tr align="left"> ');
+                 document.write('        <td width="50%"> &nbsp;<\/td>');
+                 document.write('        <td width="50%"><div align="right"><font size="2" face="Arial, Helvetica, sans-serif"><strong>Total:<\/strong><\/font><\/div><\/td>');
+                 document.write('      <\/tr>');
+                 document.write('    <\/table>');
+                 document.write('  <\/td>');
+                 document.write('  <td valign="top" bordercolor="1"> <div align="right"> ');
+                 document.write('      <table width="100%" border="1" cellspacing="0" cellpadding="0">');
+                 document.write('        <tr align="left"> ');
+                 document.write('          <td><div align="right"><font size="2" face="Arial, Helvetica, sans-serif">');
+                 document.write(xml_values['Monto_Liquido']);
+                 document.write('          <\/font><\/div><\/td>');
+                 document.write('        <\/tr>');
+                 document.write('      <\/table>');
+                 document.write('    <\/div>');
+                 document.write('  <\/td>');
+                 document.write('<\/tr>');
+              }
+              document.write('<tr align="left"> ');
+              if (xml_values['es_sociedad_profesionales']=='SI') { 
+                 document.write('<td colspan="2" align="JUSTIFY" class="normal">Sociedad de profesionales sujeta a las normas de la Primera Categor&iacute;a conforme al inciso 3o del No 2 del Art&iacute;culo 42 de la ley de la renta.<\/td>'); 
+              }
+              document.write('<\/tr> <\/table><\/td> <\/tr> <\/table><\/td> <\/tr> <\/table>');
+            </script>
+            <p align="center"><font face="Arial, Helvetica, sans-serif"><b>ESTE ES UN BORRADOR, NO TIENE NINGUNA VALIDEZ</b></font></p>
+	    <script>
+
+              if (xml_values['valor_tasa_variable']==xml_values['PorcentajeRetencion']){
+                 document.write('  <table width="100%" border="0" cellspacing="0" cellpadding="0">');
+                 document.write('      <tr align="left"> ');
+		 document.write('<td align="center" class="normal"><br><\/td>');
+		 document.write('      <\/tr>');
+                 document.write('    <\/table>');
+              }
+	      else{
+                 document.write('  <table width="100%" border="0" cellspacing="0" cellpadding="0">');
+                 document.write('      <tr align="left"> ');
+		 if (xml_values['tipo_retencion']!='RETRECEPTOR') {
+		    document.write('<td align="center" class="normal">Las boletas que emita, deben ser declaradas con un PPM (Pago Provisional Mensual) adicional de 3%, por devolución del Préstamo Solidario 2020 que solicitó.<\/td>'); 	      
+		 }
+		 else{
+		    document.write('<td align="center" class="normal">Esta boleta tiene una retención adicional de 3%, por devolución del Préstamo Solidario 2020 solicitado por el emisor.<\/td>'); 	      
+                 }
+		 document.write('      <\/tr>');
+                 document.write('    <\/table>');
+              }
+
+	      document.write('  <table width="100%" border="0" cellspacing="0" cellpadding="0">');
+	      document.write('      <tr align="left"> ');
+
+	      if (xml_values['es_sociedad_profesionales']=='SI') { 
+                 document.write('<td colspan="2" align="JUSTIFY" class="normal"><font size="-3" face="Arial, Helvetica, sans-serif"><br>El contribuyente emisor de esta boleta está encargado de declarar y enterar el PPM conforme a la letra a) del Artículo 84 de la Ley de la Renta.</font><\/td>'); 
+              }
+	      else{
+		 if (xml_values['tipo_retencion']!='RETRECEPTOR') {
+		    document.write('<td align="center" class="normal"><font size="-3" face="Arial, Helvetica, sans-serif"><br>El contribuyente emisor de esta boleta está encargado de declarar y enterar el PPM de Segunda Categoría correspondiente al porcentaje definido.</font><\/td>'); 	      
+		 }
+		 else{
+		    document.write('<td align="center" class="normal"><font size="-3" face="Arial, Helvetica, sans-serif"><br>El contribuyente para el cual está destinada esta boleta, es el encargado de retener el porcentaje definido.</font><\/td>'); 	      
+		 }
+	      }
+              document.write('      <\/tr>');
+              document.write('    <\/table>');
+
+
+	    </script>
+            <p><font face="Arial, Helvetica, sans-serif"> 
+              <input name="cmdconfirmar" type="button" value="Emitir Boleta de Honorarios Electrónica" onclick="presionaBoton('confirmar')"></font>
+            </p>
+          </form>
+        </center>
+      </div></td>
+    </tr>
+  </tbody></table>
+</center>
+</div>
+
+
+
+
+</body></html>

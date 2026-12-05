@@ -1,0 +1,166 @@
+
+
+<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
+<HTML>
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1">
+<TITLE>EMISION DE BOLETAS DE HONORARIOS ELECTRONICAS</TITLE>
+<link href="https://zeus.sii.cl/admin/css/master_sii.css" rel="stylesheet" type="text/css" />
+<script src="https://zeus.sii.cl/admin/barranav.js" type="text/javascript"></script>
+<script type="text/javascript" src="/IMT/js/GLB_links.js"  >/*---*/</script>
+<script type="text/javascript" src="/IMT/js/GLB_Util.js"  >/*---*/</script>
+<script type="text/javascript" src="/IMT/js/TMBECN_Emision.js"  >/*---*/</script>
+<script type="text/javascript" src="/AUT2000/js/validaUtil.js"  >/*---*/</script>
+<script type="text/javascript" src="/AUT2000/js/manejaAutenticacion.js"  ></script>
+<script type="text/javascript" src="/AUT2000/js/ajaxutils.js"></script> 
+
+<script type="text/javascript">  
+function out_resp() {    
+  if (xmlHttp.readyState==4 || xmlHttp.readyState=="complete") {      
+     document.getElementById("MsgResp").innerHTML = xmlHttp.responseText;
+  }  
+} 
+
+function ComboTipoLlenado(valor) {
+  if (xml_values['sin_destinatario']=='SI') {
+     document.formulario.sin_destinatario.value="NO";
+     document.formulario.TipoEmision.disabled=valor;
+  }
+}
+
+function initCombo() {
+  if (xml_values['sin_destinatario']=='SI') {
+     document.formulario.OptTipoRetencion[1].checked=true;
+     document.formulario.sin_destinatario.value="SI";
+  }
+}
+
+
+function link_cert(url,certifica){      
+                certifica_path(10429,certifica);         
+                window.location.replace(url);
+}
+
+function certifica_path(sitio_id,path) {
+                Certifica_resolucion="otro";
+                Certifica_colores="otro";
+                Certifica_java_activado="otro";
+                Certifica_browser="otro";
+                Certifica_version="otro";
+                Certifica_desde=""+escape(document.referrer);
+                Certifica_cpu_XXXX="otro";
+                Certifica_idioma_sistema="otro";
+
+                if (Certifica_desde== "") Certifica_desde="otro";
+
+                Certifica_resolucion=screen.width;
+                Certifica_browser=navigator.appName;
+                Certifica_version_navegador=navigator.appVersion.charAt(0) + navigator.appVersion.charAt(1);
+                Certifica_version_navegador=Certifica_version_navegador + navigator.appVersion.charAt(2);
+                Certifica_cpu_XXXX=navigator.cpuClass;
+                Certifica_idioma_sistema=navigator.userLanguage;
+
+                if (Certifica_browser != "Netscape") {
+                   Certifica_colores=screen.colorDepth;
+                } else {
+                   Certifica_colores=screen.pixelDepth;
+                }
+                Certifica_java_activado=navigator.javaEnabled();
+                Certifica_NS2Ch_a=0;
+
+                if (navigator.appName == "Netscape" && navigator.appVersion.charAt(0) == "2")  Certifica_NS2Ch_a=1;
+                
+                if (Certifica_NS2Ch_a == 0) {
+                   Certifica_url_source="http://accesos.sii.cl/cert/hit.dll?sitio_id="+sitio_id+"&path=" + path + "&vc=2.05";
+                   Certifica_url_source+="&size="+Certifica_resolucion+"&colors="+Certifica_colores;
+                   Certifica_url_source+="&referer="+Certifica_desde+"&java="+Certifica_java_activado;
+                  Certifica_url_source+="&idio="+Certifica_idioma_sistema+"&cpu="+Certifica_cpu_XXXX+"&vers='"+Certifica_version_navegador+"'";
+                  //document.writeln("<A HREF=\"http://www.certifica.com/link/index.asp?sitio_id="+sitio_id+"&vc=2.05\"><IMG BORDER=0 height=0 width=0 SRC=\"" + Certifica_url_source + "\"></A>");
+                  document.writeln("<A><IMG BORDER=0 SRC=\"" + Certifica_url_source +"\"></A>");
+                }
+}
+
+</script>
+
+<script type="">
+var xml_values = new Array();
+
+xml_values['rut_autentificado']         = "11111111";
+xml_values['dv_autentificado']          = "1";
+xml_values['PorcentajeRetencion']       = "54";
+xml_values['es_sociedad_profesionales'] = "NO";
+xml_values['sin_destinatario']          = "NO";
+
+</script>
+
+</head>
+<body link="#003399" onLoad="initkeys();initCombo();javascript:ajaxLoading('/cgi_AUT2000/autTokenData.cgi', 'out_resp'); ">
+<div align=center>
+<center>
+  <table cellSpacing=1 width=900 border=0>
+    <tr> 
+      <td align="left">
+        <script type="text/javascript" >mostrar();</script> 
+      </td>
+    </tr>
+  </table>
+  <table cellSpacing=1 width=700 border=0>
+    <tr><td>&nbsp;</td></tr>
+    <tr> 
+      <td align="left"> 
+	   <font face="Arial" color="#000000" size=4><strong>EMISION DE BOLETAS DE HONORARIOS ELECTRONICAS</strong></font>
+      </td>
+    </tr>
+    <tr>
+      <td class="normal" align="left"><p align="justify"><font face="Arial" size="2">Marque la alternativa que corresponda a la forma en que se registrará el impuesto asociado a la Boleta de Honorarios Electrónica que desea emitir:</font></p></td>
+    </tr>
+    <tr align="left"><td><hr color="#0099CC" size="1"></td></tr>
+  </table>
+
+  <br>
+  <form name="formulario" method="post" action="TMBECN_PresentaDatosBoleta.cgi">
+    <script type="text/javascript" >
+      CampoOculto("rut_arrastre",xml_values['rut_autentificado']);
+      CampoOculto("dv_arrastre",xml_values['dv_autentificado']);
+      CampoOculto("sin_destinatario","NO");
+      document.write('<table width=700 border="0" cellspacing="0" cellpadding="0">');
+      if (xml_values['es_sociedad_profesionales']!='SI') {                            
+         document.write('<tr align="left">');
+         document.write('<td colspan="3"><p><font size="2" face="Arial">');
+         document.write('<input name="OptTipoRetencion" type="radio" value="RETRECEPTOR" checked onClick="ComboTipoLlenado(1);">');
+         document.write('<font size="2" face="Arial"><b>El receptor de la boleta actuar&aacute; reteniendo el ');
+         document.write('porcentaje vigente de Pago Provisional Mensual.</b><\/font><\/td><\/tr>');
+         document.write('<tr align="left"><td>&nbsp;<\/td>');
+         document.write('<td colspan="2" class="normal" align="justify"><font size="2" face="Arial">'+msg_bhe['receptor']+'</font><\/td><\/tr>'); 
+         document.write('<tr align="left"><td colspan="3">&nbsp;<\/td><\/tr>');
+      }
+      document.write('<tr align="left"><td colspan="3" class="normal"><p align="justify"><font size="2" face="Arial">');
+      if (xml_values['es_sociedad_profesionales']=='SI')
+         document.write('<input type="radio" name="OptTipoRetencion" value="RETCONTRIBUYENTE" CHECKED >');
+      else {
+         document.write('<input type="radio" name="OptTipoRetencion" value="RETCONTRIBUYENTE" onClick="ComboTipoLlenado(0);">');
+      }
+      document.write('<b>El contribuyente emisor ser&aacute; quien se encargue de la retenci&oacute;n del ');
+      document.write('porcentaje vigente de Pago Provisional Mensual.</b></font><\/p><\/td><\/tr><tr align="left"><td>&nbsp;<\/td><td colspan="2" class="normal" align="justify"><font size="2" face="Arial">');
+      document.write(msg_bhe['contribuyente']);
+      document.write('</font><\/td> <\/tr> <tr align="left"><td colspan="3">&nbsp;<\/td><\/tr>');
+      if (xml_values['sin_destinatario']=='SI') {
+         document.write('<tr align="left"><td>&nbsp;<\/td>');
+         document.write('<td colspan="2" class="normal" align="left">');
+         document.write('<SELECT name="TipoEmision"  onChange=document.formulario.sin_destinatario.value=this.value;>');
+         document.write('<option value="NO">Emitir boleta con datos del receptor<\/option>');
+         document.write('<option value="SI" selected>Emitir boleta sin datos del receptor<\/option>');
+         document.write('<\/SELECT><br><\/td><\/tr>');
+      }
+      document.write('<tr align="left"><td colspan="3">&nbsp;<\/td><\/tr>');
+      document.write('<tr align="left"><td width="3%">&nbsp;<\/td>');
+      document.write('<td width="36%"><div align="center"><font face="Arial" size=2>');
+      document.write('<input name="cmdContinuar" type="button" id="cmdContinuar" value="Continuar"  onclick="presionaBoton(\'tipo_retencion\');">');
+      document.write('<\/font><\/div><\/td> <td width="60%"><div align="center"><font face="Arial" size=2> ');
+      document.write('<input name="cmdsalir" type="reset" id="cmdsalir" value="Salir" onClick="javascript:getLink(\'LNK_HTMB\');">');
+      document.write('<\/font> <\/div><\/td><\/tr><\/table> .<br> <\/div><\/td> <\/tr> <\/table> ');
+    </script>
+  </form>
+</center></div></body></HTML>
+
+

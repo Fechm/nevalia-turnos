@@ -6,6 +6,7 @@ import {
 } from "./calc.js";
 import { startTour, tourActive } from "./tour.js";
 import { initTooltips, hideTooltip } from "./tooltip.js";
+import { COMUNAS_SII } from "./comunas-sii.js";
 
 // ---------- Utilidades ----------
 const app = document.getElementById("app");
@@ -13,7 +14,7 @@ const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
-class ApiError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+class ApiError extends Error { constructor(status, msg, payload = {}) { super(msg); this.status = status; this.payload = payload; } }
 
 async function api(method, path, data) {
   const res = await fetch(path, {
@@ -26,7 +27,7 @@ async function api(method, path, data) {
   try { payload = await res.json(); } catch { /* sin cuerpo */ }
   if (!res.ok) {
     if (res.status === 401 && state.data) { state.data = null; render(); }
-    throw new ApiError(res.status, payload.error || "No se pudo completar la acción. Revisa tu conexión.");
+    throw new ApiError(res.status, payload.error || "No se pudo completar la acción. Revisa tu conexión.", payload);
   }
   return payload;
 }
@@ -541,7 +542,9 @@ function viewResumen(root) {
       <div class="stat ${bal.pending > 0 ? "owed" : "settled"}"><span class="label">${bal.pending >= 0 ? (personal() ? "Te deben a hoy" : "Por pagar a hoy") : (personal() ? "Te pagaron de más" : "Pagado de más")}</span><span class="value">${clp(Math.abs(bal.pending))}</span><span class="hint">Ganado ${clp(bal.earned)} · pagado ${clp(bal.paid)}</span></div>
     </div>
     <section class="panel">
-      <div class="panel-head"><h2>Detalle del período</h2>${isAdmin() ? `<button class="btn sm primary" id="res-pay">Registrar pago</button>` : ""}</div>
+      <div class="panel-head"><h2>Detalle del período</h2><div class="row">
+        ${isMe && u.pay_type !== "contrato" && s.gross > 0 ? `<button class="btn sm" id="res-boleta">Emitir boleta</button>` : ""}
+        ${isAdmin() ? `<button class="btn sm primary" id="res-pay">Registrar pago</button>` : ""}</div></div>
       <div class="lines">
         ${basis === "hora" ? `<div><span>${fmtHours(s.hours - s.extraHours)} horas × ${clp(u.rate_hour)} (${s.countWork} días)</span><span>${clp(s.gross - s.extraAmount)}</span></div>
           ${s.extraHours ? `<div><span>Horas extra: ${fmtHours(s.extraHours)} h con recargo de ${esc(ctx.overtimePct)} %</span><span>${clp(s.extraAmount)}</span></div>` : ""}`
@@ -570,6 +573,8 @@ function viewResumen(root) {
   bindPeriodBar(root);
   const pb = $("#res-pay", root);
   if (pb) pb.onclick = () => openPaymentDialog(u.id, Math.max(0, bal.pending));
+  const bb = $("#res-boleta", root);
+  if (bb) bb.onclick = () => openBoletaDialog({ from, to, monto: Math.round(s.gross), glosa: glosaDelPeriodo(s, from, to) });
   $$("[data-pay-user]", root).forEach((b) => (b.onclick = () => {
     const uu = state.data.byId.get(Number(b.dataset.payUser));
     openPaymentDialog(uu.id, Math.max(0, balanceToday(uu).pending));
@@ -837,6 +842,7 @@ function viewPagos(root) {
       <div class="stat ${bal.pending > 0 ? "owed" : "settled"}"><span class="label">${bal.pending >= 0 ? (solo ? "Te deben" : "Por pagar") : (solo ? "Te pagaron de más" : "Pagado de más")}</span><span class="value">${clp(Math.abs(bal.pending))}</span></div>` : ""}
       ${all !== null ? `<div class="stat owed"><span class="label">Por pagar al equipo</span><span class="value">${clp(all)}</span><span class="hint">Líquido ganado menos pagado, a hoy</span></div>` : ""}
     </div>
+    ${boletasPanel()}
     <section class="panel">
       ${list.length ? `<div class="scroll-x"><table>
         <thead><tr><th>Fecha</th>${admin && !solo ? "<th>Persona</th>" : ""}<th>Nota</th><th class="num">Monto</th>${admin ? "<th></th>" : ""}</tr></thead>
@@ -846,6 +852,7 @@ function viewPagos(root) {
       </table></div>` : `<p class="empty">${solo ? "Aún no registras pagos. Usa «Registrar pago recibido» cada vez que te paguen." : admin ? "Aún no hay pagos registrados. Usa «Registrar pago» cuando le pagues a alguien." : "Todavía no hay pagos registrados a tu nombre."}</p>`}
     </section>`;
 
+  bindBoletasPanel(root);
   if (admin) {
     const pf = $("#pay-filter", root);
     if (pf) pf.onchange = (e) => { state.payFilter = e.target.value; renderShell(); };
@@ -1098,6 +1105,228 @@ function openMemberDialog(u) {
       await api("DELETE", `/api/users/${u.id}`); await loadData(); renderShell(); toast("Integrante eliminado");
     });
   };
+}
+
+// ---------- Boletas de honorarios electrónicas ----------
+// Se emiten en el SII por la vía del contribuyente, con la Clave Tributaria de la persona: viaja sólo
+// en los dos pedidos de revisar y emitir, vive en este diálogo y se descarta al cerrarlo.
+const REGIONES_SII = [[15, "Arica y Parinacota"], [1, "Tarapacá"], [2, "Antofagasta"], [3, "Atacama"], [4, "Coquimbo"], [5, "Valparaíso"],
+  [13, "Metropolitana"], [6, "O'Higgins"], [7, "Maule"], [16, "Ñuble"], [8, "Biobío"], [9, "La Araucanía"], [14, "Los Ríos"], [10, "Los Lagos"],
+  [11, "Aysén"], [12, "Magallanes"]];
+const comunaPorCodigo = new Map(COMUNAS_SII.map(([c, r, n]) => [c, { codigo: c, region: r, nombre: n }]));
+const comunaBonita = (n) => n.toLowerCase().replace(/(^|[\s'-])\S/g, (x) => x.toUpperCase());
+const emiteBoletas = () => state.data.me.pay_type !== "contrato";
+
+function glosaDelPeriodo(s, from, to) {
+  const a = dayStr(from), b = dayStr(to);
+  const mismoMes = a.slice(0, 7) === b.slice(0, 7) && a.endsWith("-01") && Number(b.slice(8)) === daysInMonth(Number(b.slice(0, 4)), Number(b.slice(5, 7)));
+  const periodo = mismoMes ? `${monthName(Number(a.slice(5, 7)))} ${a.slice(0, 4)}` : `${fmtDay(from)} al ${fmtDay(to, { year: true })}`;
+  const detalle = office() ? `${fmtHours(s.hours)} horas` : [s.countD ? `${s.countD} turno${s.countD === 1 ? "" : "s"} de día` : "", s.countN ? `${s.countN} de noche` : ""].filter(Boolean).join(" y ");
+  return `${office() ? "Servicios profesionales" : "Turnos"} ${periodo}${detalle ? ": " + detalle : ""}`.slice(0, 100);
+}
+
+function boletasPanel() {
+  const list = state.data.boletas || [];
+  if (!emiteBoletas() && !list.length) return "";
+  return `<section class="panel">
+    <div class="panel-head"><h2>Mis boletas de honorarios</h2>${emiteBoletas() ? '<button class="btn sm" id="bol-new">Emitir boleta</button>' : ""}</div>
+    ${list.length ? `<div class="scroll-x"><table>
+      <thead><tr><th>Folio</th><th>Fecha</th><th>Receptor</th><th>Detalle</th><th class="num">Total</th><th></th></tr></thead>
+      <tbody>${list.map((b) => `<tr><td><b>${b.folio}</b></td><td>${esc(fmtDay(dayNum(b.fecha_boleta), { year: true }))}</td>
+        <td>${esc(b.receptor_nombre)}<br><span class="muted small">${esc(b.receptor_rut)}</span></td>
+        <td style="white-space:normal">${esc(b.glosa)}</td><td class="num">${clp(b.monto)}${b.retencion ? `<br><span class="muted small">retenido ${clp(b.retencion)}</span>` : ""}</td>
+        <td>${b.tiene_pdf ? `<a class="btn sm ghost" href="/api/boletas/${b.id}/pdf" target="_blank" rel="noopener">PDF</a>` : ""}</td></tr>`).join("")}</tbody>
+    </table></div>` : `<p class="empty">Emite aquí tu boleta de honorarios electrónica: la app arma el monto y el detalle del período y la emite en el SII con tu Clave Tributaria, que no se guarda.</p>`}
+  </section>`;
+}
+
+function bindBoletasPanel(root) {
+  const b = $("#bol-new", root);
+  if (!b) return;
+  b.onclick = () => {
+    const u = state.data.byId.get(state.data.me.id);
+    const [from, to] = periodRange("mes", TODAY());
+    const s = periodSummary(u, from, to, state.data.ctx);
+    openBoletaDialog({ from, to, monto: Math.round(s.gross), glosa: glosaDelPeriodo(s, from, to) });
+  };
+}
+
+function receptorFields(r = {}) {
+  const comuna = comunaPorCodigo.get(Number(r.comuna));
+  const region = comuna?.region ?? 13;
+  const comunasDe = (reg) => COMUNAS_SII.filter(([, rr]) => rr === reg).sort((x, y) => x[2].localeCompare(y[2]))
+    .map(([c, , n]) => `<option value="${c}" ${c === comuna?.codigo ? "selected" : ""}>${esc(comunaBonita(n))}</option>`).join("");
+  return `<div class="form-grid">
+      <label class="field"><span>RUT</span><input type="text" name="rut" value="${esc(r.rut || "")}" required placeholder="76.123.456-7" autocomplete="off"></label>
+      <label class="field"><span>Nombre o razón social</span><input type="text" name="nombre" value="${esc(r.nombre || "")}" maxlength="50" required placeholder="Ej: Clínica Norte SpA"></label>
+      <label class="field full"><span>Domicilio</span><input type="text" name="domicilio" value="${esc(r.domicilio || "")}" maxlength="100" required placeholder="Ej: Av. Providencia 1234"></label>
+      <label class="field"><span>Región</span><select data-region>${REGIONES_SII.map(([n, l]) => `<option value="${n}" ${n === region ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+      <label class="field"><span>Comuna</span><select name="comuna" required>${comunasDe(region)}</select></label>
+    </div>
+    <div class="field"><span>¿Quién retiene el impuesto?</span>
+      <div class="choice" role="radiogroup">
+        <label><input type="radio" name="retiene" value="1" ${r.retiene === 0 ? "" : "checked"}><b>El receptor</b><span>Empresas, clínicas y hospitales: retienen y pagan el líquido</span></label>
+        <label><input type="radio" name="retiene" value="0" ${r.retiene === 0 ? "checked" : ""}><b>Yo</b><span>Cuando el receptor es una persona o no retiene: tú pagas el impuesto en tu F29</span></label>
+      </div></div>`;
+}
+function bindReceptorFields(box) {
+  const reg = $("[data-region]", box), com = $('[name="comuna"]', box);
+  reg.onchange = () => {
+    const r = Number(reg.value);
+    com.innerHTML = COMUNAS_SII.filter(([, rr]) => rr === r).sort((x, y) => x[2].localeCompare(y[2]))
+      .map(([c, , n]) => `<option value="${c}">${esc(comunaBonita(n))}</option>`).join("");
+  };
+}
+
+function openBoletaDialog({ from, to, monto, glosa }) {
+  const me = state.data.me;
+  let clave = "";
+  let paso = "datos";
+  let revision = null;
+  const dlg = openDialog("Emitir boleta de honorarios", `<div class="boleta-steps" aria-hidden="true"><span data-s="datos">Datos</span><span data-s="sii">Acceso SII</span><span data-s="vista">Vista previa</span></div><div id="bol-body"></div>`);
+  dlg.addEventListener("close", () => { clave = ""; });
+  const body = $("#bol-body", dlg);
+  const datos = { receptor_id: state.data.receptores?.[0]?.id ?? "", fecha: todayStr(), monto, glosa, desde: dayStr(from), hasta: dayStr(to) };
+  const setStep = (s) => { paso = s; $$("[data-s]", dlg).forEach((el) => el.classList.toggle("on", el.dataset.s === s)); };
+
+  const showDatos = () => {
+    setStep("datos");
+    const recs = state.data.receptores || [];
+    body.innerHTML = `<form class="form" id="bol-datos">
+      <div class="field"><span>Receptor (a quién se la emites)</span>
+        <div class="row">${recs.length ? `<select name="receptor_id" style="flex:1;min-width:200px">${recs.map((r) => `<option value="${r.id}" ${String(r.id) === String(datos.receptor_id) ? "selected" : ""}>${esc(r.nombre)} · ${esc(r.rut)}</option>`).join("")}</select>
+          <button type="button" class="btn sm ghost" id="rec-edit">Editar</button>` : ""}
+          <button type="button" class="btn sm" id="rec-new">${recs.length ? "Otro receptor" : "Agregar receptor"}</button></div>
+        ${recs.length ? "" : '<small>Agrega la clínica, hospital o empresa que te paga. Queda guardada para las próximas boletas.</small>'}</div>
+      <div class="form-grid">
+        <label class="field"><span>Fecha de la boleta</span><input type="date" name="fecha" value="${esc(datos.fecha)}" required><small>El SII acepta fechas del mes en curso.</small></label>
+        <label class="field"><span>Monto total (bruto)</span><div class="input-unit"><input type="number" name="monto" min="1" max="99999999" step="1" value="${esc(datos.monto)}" required><span>$</span></div></label>
+      </div>
+      <label class="field"><span>Detalle de la prestación</span><input type="text" name="glosa" maxlength="100" value="${esc(datos.glosa)}" required><small><span id="glosa-n">${datos.glosa.length}</span>/100 caracteres</small></label>
+      <p class="error" role="alert"></p>
+      <div class="dlg-foot"><button type="button" class="btn" data-close>Cancelar</button><button type="submit" class="btn primary" ${recs.length ? "" : "disabled"}>Continuar</button></div>
+    </form>`;
+    const f = $("#bol-datos", body);
+    f.elements.glosa.oninput = () => { $("#glosa-n", f).textContent = f.elements.glosa.value.length; };
+    $("#rec-new", f).onclick = () => { Object.assign(datos, formData(f)); showReceptor(null); };
+    const ed = $("#rec-edit", f);
+    if (ed) ed.onclick = () => { Object.assign(datos, formData(f)); showReceptor(recs.find((r) => String(r.id) === f.elements.receptor_id.value)); };
+    f.addEventListener("submit", (e) => { e.preventDefault(); Object.assign(datos, formData(f)); datos.monto = Number(datos.monto); showClave(); });
+  };
+
+  const showReceptor = (r) => {
+    body.innerHTML = `<form class="form" id="bol-rec"><h3 style="margin:0">${r ? "Editar receptor" : "Nuevo receptor"}</h3>${receptorFields(r || {})}
+      <p class="error" role="alert"></p>
+      <div class="dlg-foot">${r ? '<button type="button" class="btn ghost danger left" id="rec-del">Eliminar</button>' : ""}<button type="button" class="btn" id="rec-back">Volver</button><button type="submit" class="btn primary">Guardar receptor</button></div></form>`;
+    const f = $("#bol-rec", body);
+    bindReceptorFields(f);
+    $("#rec-back", f).onclick = showDatos;
+    const del = $("#rec-del", f);
+    if (del) del.onclick = async () => { await api("DELETE", `/api/receptores/${r.id}`); await loadData(); datos.receptor_id = state.data.receptores?.[0]?.id ?? ""; showDatos(); };
+    f.addEventListener("submit", (e) => {
+      e.preventDefault();
+      submitting(f, async () => {
+        const d = formData(f);
+        d.retiene = d.retiene === "1";
+        if (r) await api("PUT", `/api/receptores/${r.id}`, d);
+        else { const res = await api("POST", "/api/receptores", d); datos.receptor_id = res.id; }
+        await loadData(); showDatos();
+      });
+    });
+  };
+
+  const showClave = (aviso = "") => {
+    setStep("sii");
+    body.innerHTML = `<form class="form" id="bol-sii" autocomplete="off">
+      <p class="small muted" style="margin:0">Para emitir entramos al SII con tu RUT y tu <b>Clave Tributaria</b> (no es la Clave Única). La usamos sólo para esta boleta y <b>no la guardamos</b>.</p>
+      ${aviso ? `<div class="notice warn">${esc(aviso)}</div>` : ""}
+      <div class="form-grid">
+        <label class="field"><span>Tu RUT</span><input type="text" name="rut" value="${esc(me.rut || "")}" required placeholder="12.345.678-9" autocomplete="off"></label>
+        <label class="field"><span>Clave Tributaria del SII</span><input type="password" name="clave" required autocomplete="off" value=""></label>
+      </div>
+      <p class="error" role="alert"></p>
+      <div class="dlg-foot"><button type="button" class="btn" id="sii-back">Atrás</button><button type="submit" class="btn primary">Ver vista previa del SII</button></div>
+    </form>`;
+    const f = $("#bol-sii", body);
+    $("#sii-back", f).onclick = showDatos;
+    (me.rut ? f.elements.clave : f.elements.rut).focus();
+    f.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const btn = f.querySelector('[type="submit"]');
+      btn.textContent = "Consultando al SII…";
+      submitting(f, async () => {
+        try {
+          clave = f.elements.clave.value;
+          me.rut = f.elements.rut.value;
+          revision = await api("POST", "/api/boletas/revisar", { ...datos, rut: me.rut, clave });
+          showVista();
+        } finally { btn.textContent = "Ver vista previa del SII"; }
+      });
+    });
+  };
+
+  const showVista = () => {
+    setStep("vista");
+    const { emisor, borrador } = revision;
+    body.innerHTML = `<div class="form">
+      <div class="bol-preview">
+        <div class="bol-emisor">
+          <b>${esc(emisor.nombre)}</b><span class="muted small">RUT ${esc(emisor.rut)}</span>
+          <div class="bol-giros"><span class="muted small">Giros que el SII imprime en la boleta</span><div>${esc(emisor.giros || "—")}</div></div>
+          ${emisor.descripcion ? `<label class="check"><input type="checkbox" id="bol-desc" ${emisor.mostrarDescripcion ? "checked" : ""}> <span>Mostrar también la descripción de actividades: <b>${esc(emisor.descripcion)}</b></span></label>` : ""}
+        </div>
+        <div class="set-list">
+          <div class="set-row"><div class="set-label"><b>Receptor</b><small>Como aparece en el SII</small></div><div class="set-ctl">${esc(borrador.receptor)}</div></div>
+          <div class="set-row"><div class="set-label"><b>Fecha</b></div><div class="set-ctl">${esc(fmtDay(dayNum(datos.fecha), { year: true }))}</div></div>
+          <div class="set-row"><div class="set-label"><b>Detalle</b></div><div class="set-ctl" style="white-space:normal">${esc(datos.glosa)}</div></div>
+          <div class="set-row"><div class="set-label"><b>Total honorarios</b></div><div class="set-ctl"><b>${clp(borrador.total)}</b></div></div>
+          ${borrador.retiene === "receptor" ? `<div class="set-row"><div class="set-label"><b>Retención ${borrador.porcentaje ? String(borrador.porcentaje).replace(".", ",") + " %" : ""}</b><small>La retiene el receptor</small></div><div class="set-ctl">−${clp(borrador.retencion)}</div></div>
+          <div class="set-row"><div class="set-label"><b>Líquido a recibir</b></div><div class="set-ctl"><b>${clp(borrador.liquido)}</b></div></div>`
+          : `<div class="set-row"><div class="set-label"><b>Retención</b><small>La declaras tú en tu F29</small></div><div class="set-ctl">—</div></div>`}
+        </div>
+      </div>
+      <div class="notice">Esta es la vista previa del propio SII. Al emitir, la boleta es un documento tributario válido; si te equivocas, se anula en sii.cl.</div>
+      <p class="error" role="alert"></p>
+      <div class="dlg-foot"><button type="button" class="btn" id="vista-back">Corregir datos</button><button type="button" class="btn primary" id="bol-go">Emitir boleta</button></div>
+    </div>`;
+    $("#vista-back", body).onclick = showDatos;
+    const go = $("#bol-go", body);
+    const emitir = async (repetir = false) => {
+      go.disabled = true; go.textContent = "Emitiendo en el SII…";
+      $(".error", body).textContent = "";
+      try {
+        const res = await api("POST", "/api/boletas/emitir", {
+          ...datos, rut: me.rut, clave, repetir,
+          mostrar_descripcion: $("#bol-desc", body)?.checked ?? false,
+          esperado: { total: borrador.total, retencion: borrador.retencion, liquido: borrador.liquido },
+        });
+        clave = "";
+        await loadData();
+        showListo(res.boleta);
+        if (state.view === "pagos" || state.view === "resumen") renderShell();
+      } catch (e) {
+        go.disabled = false; go.textContent = "Emitir boleta";
+        if (e.status === 409 && /ya emitiste/.test(e.message)) {
+          $(".error", body).innerHTML = `${esc(e.message)} <button type="button" class="btn sm" id="bol-again">Emitir otra igual</button>`;
+          $("#bol-again", body).onclick = () => emitir(true);
+        } else if (e.payload?.code === "clave") { showClave(e.message); }
+        else $(".error", body).textContent = e.message;
+      }
+    };
+    go.onclick = () => emitir(false);
+  };
+
+  const showListo = (b) => {
+    $$("[data-s]", dlg).forEach((el) => el.classList.add("on"));
+    body.innerHTML = `<div class="form" style="text-align:center">
+      <div class="bol-ok">✓</div>
+      <h3 style="margin:0">Boleta N° ${b.folio} emitida</h3>
+      <p class="muted small" style="margin:0">Quedó registrada en el SII${b.fechaEmision ? ` el ${esc(b.fechaEmision.slice(8, 10))}/${esc(b.fechaEmision.slice(5, 7))} a las ${esc(b.fechaEmision.slice(11))}` : ""}. La encuentras en Pagos → Mis boletas.</p>
+      <div class="dlg-foot" style="justify-content:center">${b.pdf ? `<a class="btn" href="/api/boletas/${b.id}/pdf" target="_blank" rel="noopener">Ver PDF</a>` : '<span class="muted small">El PDF se puede bajar desde sii.cl.</span>'}<button type="button" class="btn primary" data-close>Listo</button></div>
+    </div>`;
+  };
+
+  showDatos();
 }
 
 // ---------- Diálogos ----------

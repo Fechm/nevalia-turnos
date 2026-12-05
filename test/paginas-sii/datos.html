@@ -1,0 +1,557 @@
+
+
+<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
+<HTML>
+<HEAD>
+<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1">
+<TITLE>EMISION DE BOLETAS DE HONORARIOS ELECTRONICAS</TITLE>
+<link rel="stylesheet" href="/IMT/GLB_estilos.css" type="text/css">
+<script src="https://zeus.sii.cl/admin/barranav.js" type="text/javascript"></script>
+<script type="text/javascript"  src="/AUT2000/js/validaUtil.js"  >/*---*/</script>
+<script type="text/javascript"  src="/AUT2000/js/manejaAutenticacion.js"  ></script>
+<script type="text/javascript"  src="/IMT/js/GLB_links.js"  >/*---*/</script>
+<script type="text/javascript"  src="/IMT/js/GLB_Util.js"  >/*---*/</script>
+<script type="text/javascript"  src="/IMT/js/GLB_comunas.js"  >/*---*/</script>
+<script type="text/javascript"  src="/IMT/js/TMBCOC_ConsultasContrib.js"  >/*---*/</script>
+<script type="text/javascript"  src="/IMT/js/TMBECN_Emision.js"  >/*---*/</script>
+<script type="text/javascript"  src="/IMT/js/GLB_ManejoCookies.js"  >/*---*/</script>
+<script type="text/javascript" >
+
+<!--Control Back-Refresh --> 
+delCookie(BCK_TMBECN,"/",".sii.cl");
+<!--Control Back-Refresh --> 
+// funciones para manejo glosa 
+function MarcaGlosa(valor) {
+  xml_values['marca_glosa']=String(valor);
+  document.formulario.hdn_muestra_glosa.value= String(valor);
+}
+
+function verifica_glosa_ult_boleta() {
+  if ( Number(xml_values['num_ult_boleta'])>0 ) {
+     if ( (xml_values['glosa_ult_boleta']!= " ") && (xml_values['glosa_ult_boleta']!= ".") ) {
+        MarcaGlosa("si");
+        return("si");
+      }
+      else {
+        MarcaGlosa("no");
+        return("no");
+      }      
+  }
+  return("");   
+}
+//fin funciones glosa
+
+function  AgregaFila(netscape) {
+  var table = document.getElementById(id);
+// insert the new row
+}
+
+function agrega_filas_inicio() {
+  var cant_prestaciones=0;
+  var desc_prestaciones="";
+  var valor_prestaciones="";
+  cant_prestaciones   =Number(document.hidden_formulario.hidden_data_cantidad.value);
+  desc_prestaciones   =document.hidden_formulario.hidden_data_descripciones.value;
+  valor_prestaciones  =document.hidden_formulario.hidden_data_valores.value;      
+  if (cant_prestaciones>0) {       
+     var i=0;        
+     string_prestaciones   = new String(desc_prestaciones);
+     string_valores        = new String(valor_prestaciones);
+     arreglo_descripciones = string_prestaciones.split(",");
+     arreglo_valores       = string_valores.split(",");
+     for (i=0; i<cant_prestaciones; i++) {       
+         AgregafilaCrossBrowserDatos('tabla_de_prestaciones',arreglo_valores[i],arreglo_descripciones[i]);       
+     }       
+  }
+}
+
+function GuardaNuevasFilasEnHidden() {
+  var cant_prestaciones=0;
+  var desc_prestaciones="";
+  var valor_prestaciones="";      
+  cant_prestaciones   =Number(document.formulario.cantidad_filas_ingreso.value);
+  document.hidden_formulario.hidden_data_cantidad.value=cant_prestaciones -4; 
+  if (cant_prestaciones>4) {
+     for (i=5; i<=cant_prestaciones; i++) {
+        /* document.formulario.cantidad_filas_ingreso.value */
+         celda=document.getElementById("desc_prestacion_"+i);
+         desc_prestaciones=desc_prestaciones + celda.value 
+         celda=document.getElementById("valor_prestacion_"+i);
+         valor_prestaciones=valor_prestaciones + celda.value 
+         if (i<cant_prestaciones)desc_prestaciones=desc_prestaciones +','
+         if (i<cant_prestaciones)valor_prestaciones=valor_prestaciones +','
+     }
+    
+  }   
+  document.hidden_formulario.hidden_data_descripciones.value=desc_prestaciones;
+  document.hidden_formulario.hidden_data_valores.value=valor_prestaciones;    
+}
+
+function Es_Iexplorer() { //v4.0  
+  verStr=navigator.appVersion;
+  app=navigator.appName;
+  version = parseFloat(verStr);  
+  if (app.indexOf('Netscape') != -1)   
+     return(0);  
+  if (app.indexOf('Microsoft') != -1)   
+     return(1);
+}
+
+function AgregafilaCrossBrowserDatos(id,valor,descripcion) {
+  if (Es_Iexplorer()) {
+     AgregaFila(id,valor,descripcion);
+  }
+  else {
+     var mytable = document.getElementById(id);        
+     mytablebody = mytable.getElementsByTagName("TBODY");
+     misfilas = mytable.getElementsByTagName("TR");
+     var rowCount = misfilas.length;  
+     if (rowCount>=10) { 
+     //15
+        alert ("No puede agregar más de 10 filas de detalle a una Boleta de honorarios electrónica");
+        return;
+     }
+     mycurrent_row=document.createElement("TR");
+     mycurrent_cell=document.createElement("TD");
+     currenttext=document.createTextNode("Prestacion "+(rowCount+1));
+     mycurrent_cell.appendChild(currenttext);
+     mycurrent_row.appendChild(mycurrent_cell);
+     mycurrent_cell=document.createElement("TD");
+     miinput=document.createElement("INPUT");
+     miinput.name="desc_prestacion_"+(rowCount+1)    
+     miinput.id="desc_prestacion_"+(rowCount+1)  
+     miinput.size=60;
+     miinput.maxLength=100;
+     miinput.value=descripcion;
+     mycurrent_cell.appendChild(miinput);    
+     mycurrent_row.appendChild(mycurrent_cell);
+     mycurrent_cell=document.createElement("TD");
+     currenttext=document.createTextNode("Valor "+(rowCount+1));
+     mycurrent_cell.appendChild(currenttext);
+     mycurrent_cell.fontsize="2";
+     mycurrent_cell.fontface="Arial";
+     mycurrent_row.appendChild(mycurrent_cell);
+     mycurrent_cell=document.createElement("TD");
+     miinput=document.createElement("INPUT");
+     miinput.name="valor_prestacion_"+(rowCount+1);
+     miinput.id="valor_prestacion_"+(rowCount+1);
+     miinput.size=8;
+     miinput.maxLength=8;
+     miinput.value=valor;
+     mycurrent_cell.appendChild(miinput);    
+     mycurrent_row.appendChild(mycurrent_cell);
+     mytable.appendChild(mycurrent_row);
+     document.formulario.cantidad_filas_ingreso.value=(rowCount+1);
+     document.formulario.elements["desc_prestacion_"+(rowCount+1)].focus();
+  }
+}
+
+function AgregaFila(id,valor,descripcion) {
+  var table = document.getElementById(id);
+  // insert the new row
+  if (table.rows.length>=10) { 
+  //15
+     alert ("No puede agregar más de 10 filas de detalle a una Boleta de honorarios electrónica");
+     return;
+  }
+  var newRow = table.insertRow();
+  rowHtml = table.rows(2).outerHTML;
+  rowAtr = rowHtml.split('>')[0].split(' ')
+  for (i=1;i<rowAtr.length;i++) {
+      rowAttribute = rowAtr[i].split('=')[0]; 
+      newRow.setAttribute(rowAttribute,table.rows(2).getAttribute(rowAttribute))
+  }
+  document.formulario.cantidad_filas_ingreso.value=table.rows.length;
+  NumeroFilas=table.rows.length;
+  newCell = newRow.insertCell();
+  newCell.innerHTML = "<td><font size='2' face='Arial'>Prestaci&oacute;n "+ NumeroFilas +"<\/font><\/td>";   
+  newCell = newRow.insertCell();
+  newCell.innerHTML = "<td><font size='2' face='Arial'> <input type='text'  size='60' maxlength='100' value='"+ descripcion +"' name='desc_prestacion_"+ NumeroFilas +"' id='desc_prestacion_"+ NumeroFilas +"'><\/font><\/td>"; 
+  newCell = newRow.insertCell();
+  newCell.innerHTML = "<td><font size='2' face='Arial'>Valor "+ NumeroFilas +"<\/font><\/td>";   
+  newCell = newRow.insertCell();
+  newCell.innerHTML = "<td><font size='2' face='Arial'><input type='text' value='"+ valor +"' name='valor_prestacion_"+ NumeroFilas +"' size='8' maxlength='8' id='valor_prestacion_"+ NumeroFilas +"'><\/font><\/td>";
+  document.formulario.elements["desc_prestacion_"+(table.rows.length)].focus();
+}
+
+function AgregafilaCrossBrowser(id) {
+  AgregafilaCrossBrowserDatos(id,"","");
+}
+
+// funciones para pre_llenado
+function selecciona_direccion() {
+  var i=0;
+  var idx;
+  var seguir=1;
+  for ( i=1; i <=CantidadDirecciones && seguir ;i++) {
+      if (document.formulario.cbo_domicilio[i].text ==xml_values['domicilio_ctr']) { 
+         document.formulario.cbo_domicilio.selectedIndex=i; 
+         document.formulario.txt_comuna.value=obtieneComuna(arr_direcciones['cod_comuna'+ i]);
+         document.formulario.txt_telefono.value=arr_direcciones['fono'+i];
+         document.formulario.txt_fax.value=arr_direcciones['fax'+ i];
+         seguir = 0;
+      } 
+  }
+}
+
+function pre_llenar_datos_dest() {
+  document.formulario.txt_rut_destinatario.value = xml_values['rut_receptor'];
+  document.formulario.txt_dv_destinatario.value = xml_values['dv_receptor'];
+  document.formulario.txt_nombres_destinatario.value =xml_values['nombre_dest'];
+  document.formulario.txt_domicilio_destinatario.value = xml_values['dom_dest'];
+    
+  // prellenar combos region y comuna
+  var temp = String(xml_values['dom_dest1']);
+  var pos1 = temp.lastIndexOf(",");
+  var pos2 = temp.length;
+  var DescComuna = temp.substring(pos1+2, pos2);
+  var codComuna = obtieneCodigoComuna(DescComuna);
+  var region1=buscaRegion(codComuna);
+  var region2 =region1;
+
+  if (region1 == 15)
+    region2=1;
+  else if (region1 == 13)
+    region2=7;
+  else if (region1 == 14)
+    region2=12;
+  else if (region1 > 9)
+    region2=eval(region1)+3;
+  else if (region1 > 0 && region1 <6)
+    region2=eval(region1)+1;
+  else if (region1 > 5 && region1 <10)
+    region2=eval(region1)+2;
+
+  document.formulario.cod_region.selectedIndex = region2;
+  NuevocambiaComunasDyn(region1,"cbo_comuna",true);
+  for ( i=0; i <=document.formulario.cbo_comuna.length ;i++) {
+      if (document.formulario.cbo_comuna[i].value ==codComuna) { 
+         document.formulario.cbo_comuna.selectedIndex=i; 
+         copiarComuna(document.formulario.cbo_comuna);
+         i = document.formulario.cbo_comuna.length;
+      } 
+  }
+}
+
+function pre_llenar_prestaciones() {
+  var i;
+  for (i = 1 ; i <= CantidadPrestaciones  ;i++) {
+    celda=document.getElementById("desc_prestacion_"+i);
+    celda.value  =arr_prestaciones['descpres'+i];
+    celda=document.getElementById("valor_prestacion_"+i);
+    celda.value  =arr_prestaciones['montopres'+i];
+  }
+  document.formulario.cantidad_filas_ingreso.value=CantidadPrestaciones;
+  if (document.formulario.cantidad_filas_ingreso.value*1<4)
+     document.formulario.cantidad_filas_ingreso.value=4;
+}
+
+</script>
+
+
+<SCRIPT type="">
+var xml_values = new Array();
+
+xml_values['rut_arrastre']      = "11111111";
+xml_values['dv_arrastre']       = "1";
+xml_values['sin_destinatario']      = "NO";
+
+
+xml_values['razon_social']      = "PROFESIONAL DE PRUEBA";
+xml_values['rut_contribuyente']     = "11111111-1";
+xml_values['actividades_sda_categoria'] = "OTRAS ACTIVIDADES DE SERVICIOS PERSONALES N.C.P., ";
+xml_values['glosa_actividad']       = uppercase("PSICOLOGO");
+
+
+xml_values['fecha_emision_ult_boleta']  = "15/11/2026";
+xml_values['fecha_ult_boleta']      = "01/11/2026";
+xml_values['num_ult_boleta']        = "122";
+xml_values['glosa_ult_boleta']      = "PSICOLOGO"
+
+
+xml_values['tipo_retencion']        = "RETCONTRIBUYENTE";
+xml_values['tipo_emision']          = "";
+xml_values['rut_autentificado']     = "";
+xml_values['dv_autentificado']      = "1";
+xml_values['tiempo']            = "1700000000";
+xml_values['dia_actual']        = "22";
+xml_values['mes_actual']        = "11";
+xml_values['anio_actual']       = "2026";
+xml_values['marca_glosa']       = "vacio";
+
+
+
+xml_values['pre_llenado'] = "NO";
+if (xml_values['pre_llenado'] == 'SI') {
+xml_values['rut_receptor']      = "";
+xml_values['dv_receptor']       = "2";
+xml_values['dom_dest1']         = "";
+xml_values['dom_dest']          = "";
+xml_values['fono_ctr']          = "";
+xml_values['domicilio_ctr']     = "";
+xml_values['comuna_ctr']        = "";
+xml_values['nombre_dest']       = "";
+xml_values['total_honorarios']  = "";
+xml_values['liq_honorarios']    = "";
+xml_values['retencion']         = "";
+xml_values['porc_retencion']    = "";
+xml_values['sociedad']          = "";
+
+var arr_prestaciones = new Array();
+CantidadPrestaciones=0
+}
+
+
+var arr_direcciones = new Array();
+CantidadDirecciones=1
+    arr_direcciones['iddir1']     =   "900000001";
+    arr_direcciones['descdir1']   =   "CALLE FALSA 123";
+    arr_direcciones['cod_comuna1']=   "13101";
+    arr_direcciones['fono1']  =   "";
+    arr_direcciones['fax1']   =   "0";
+</SCRIPT>
+
+</HEAD>
+<BODY link="#003399"  onLoad="initkeys();agrega_filas_inicio();">
+<DIV align=center>
+<CENTER>
+  <form name="hidden_formulario" action="">
+    <input name="hidden_data_cantidad" type="hidden" value="0">
+    <input name="hidden_data_descripciones" type="hidden" value="">
+    <input name="hidden_data_valores" type="hidden" value="">
+  </form>
+  <form name="formulario" method="post" action="">
+    <script type="text/javascript" >
+      CampoOculto("dia_actual",xml_values['dia_actual']);
+      CampoOculto("mes_actual",xml_values['mes_actual']);
+      CampoOculto("anio_actual",xml_values['anio_actual']);
+      CampoOculto("rut_arrastre",xml_values['rut_arrastre']);
+      CampoOculto("dv_arrastre" ,xml_values['dv_arrastre']);
+      CampoOculto("sin_destinatario",xml_values['sin_destinatario']);
+      CampoOculto("OptTipoRetencion" ,xml_values['tipo_retencion']);
+      CampoOculto("hdn_muestra_glosa" ,xml_values['marca_glosa']);
+      CampoOculto("hdn_glosa_actividad" ,xml_values['glosa_actividad']);
+    </script> 
+    <input name="cantidad_filas_ingreso" type="hidden" value="4">
+    <table cellSpacing=1 width=900 border=0>
+      <tr> 
+        <td align="left">
+          <script type="text/javascript" >mostrar();</script> 
+        </td>
+      </tr>
+    </table>
+	<table cellSpacing=1 width=700 border=0>
+	  <tr align="left"><td colspan="2">&nbsp;</td></tr>
+      <tr align="left">
+        <td colspan="2" align="right"> 
+          <p align=justify><strong><font face="Arial" size=4>EMISION DE BOLETAS DE HONORARIOS ELECTRONICAS</font></strong><br>
+          <font face="Arial Helvetica, sans-serif" size=2>En esta p&aacute;gina usted podr&aacute; obtener informaci&oacute;n sobre su &uacute;ltimo documento emitido, determinar los datos de identificaci&oacute;n del contribuyente que ir&aacute;n en el encabezado de la Boleta, e ingresar los datos correspondientes al detalle de la atenci&oacute;n o servicio profesional.</font>
+          </p>
+        </td>
+      </tr>
+	  <tr align="left"><td colspan="2"><hr></td></tr>
+    </table>
+    <script type="text/javascript" >
+      document.write('<table cellSpacing=1 width=700 border=0>  <tr> <td  class="normal" align="right">  <\/td> <\/tr> '); 
+      document.write('<tr ><td align="left"><p><font face=Arial size="2"><strong>Sr. Emisor:<\/strong><\/font><\/p> ');
+      if (xml_values['num_ult_boleta']!='0') {
+         document.write('<p><font size="2" face="Arial">Su &uacute;ltima boleta de honorarios electr&oacute;nica emitida corresponde a: <\/font>');
+         document.write('<font size="2" face="Arial">N&deg; ');
+         document.write(xml_values['num_ult_boleta']);
+         document.write(', fecha de emisi&oacute;n: ');
+         document.write(xml_values['fecha_emision_ult_boleta']);
+         document.write(', fecha de boleta: ');
+         document.write(xml_values['fecha_ult_boleta']);
+         document.write('.<br><\/font>');
+      }
+      else {
+         document.write('<p><font size="2" face="Arial">Esta es su primera emisi&oacute;n de boleta de honorarios electr&oacute;nica.<\/font><\/p>');
+      }
+      document.write('<\/td> <\/tr> <tr ><td>&nbsp;<\/td> <\/tr> <tr ><td align="left"><p><font size="2" face="Arial"><b>La nueva boleta presentar&aacute; la siguiente informaci&oacute;n de identificaci&oacute;n del contribuyente:<\/b> <\/p>');
+      document.write('<table cellSpacing=1 width=700 border=0> ');
+      document.write('<tr align="left"><td><b>RUT&nbsp&nbsp&nbsp&nbsp&nbsp&nbsp&nbsp&nbsp&nbsp&nbsp&nbsp&nbsp&nbsp&nbsp&nbsp&nbsp&nbsp&nbsp:&nbsp<\/b><\/td> <td>');
+      document.write(xml_values['rut_contribuyente']);
+      document.write('&nbsp&nbsp<\/td><\/tr><tr align="left"><td ><b>RAZON SOCIAL:&nbsp;<\/b><\/td><td>');
+      document.write(xml_values['razon_social']);
+      document.write('<\/td><\/tr>');
+      document.write('<tr align="left"> <td><b>GIRO(S)&nbsp&nbsp&nbsp&nbsp&nbsp&nbsp&nbsp&nbsp&nbsp&nbsp&nbsp&nbsp:<\/b><\/td><td>');
+      document.write(xml_values['actividades_sda_categoria']);
+      document.write('<\/td> <\/tr> <\/table> <\/font>');
+      document.write('<p class="normal">');
+      if (xml_values['glosa_actividad']!="" &&  xml_values['glosa_actividad']!=" " &&
+          xml_values['glosa_actividad']!=".") {
+         document.write('En la boleta de honorarios se mostrar&aacute;n los giros de segunda categor&iacute;a que Ud. posee');
+         document.write(',  ¿Desea que adem&aacute;s de estos giros, sea visible tambi&eacute;n la descripci&oacute;n de actividades que Ud. ');
+         document.write('registra en nuestras bases y que se muestra a continuaci&oacute;n?<br>');
+         document.write('<br><b>DESCRIPCION DE ACTIVIDADES:&nbsp;<\/b>' + xml_values['glosa_actividad']);
+         document.write('<br><input type="radio" name="rdb_glosa" value="si" onClick="javascript:MarcaGlosa(this.value);" ');
+         if (verifica_glosa_ult_boleta()=="si") { 
+            document.write(' checked '); 
+         }
+         document.write('>SI&nbsp;');
+         document.write('<input type="radio" name="rdb_glosa" value="no" onClick="javascript:MarcaGlosa(this.value);" ');
+         if (verifica_glosa_ult_boleta()=="no") {
+            document.write(' checked '); 
+         }
+         document.write('>NO');
+      } 
+      else {
+         xml_values['marca_glosa']="no";
+      }
+      document.write('<\/p><font size="2" face="Arial"> Direcci&oacute;n&nbsp<\/font>');
+      document.write('<select name="cbo_domicilio"  onchange="');
+      document.write('asigna_dato_a_hidden(document.formulario.txt_comuna,obtieneComuna(arr_direcciones[\'cod_comuna\'+ document.formulario.cbo_domicilio.selectedIndex]));');
+      document.write('asigna_dato_a_hidden(document.formulario.txt_telefono,arr_direcciones[\'fono\'+ document.formulario.cbo_domicilio.selectedIndex]);');
+      document.write('asigna_dato_a_hidden(document.formulario.txt_fax,arr_direcciones[\'fax\'+ document.formulario.cbo_domicilio.selectedIndex]);');
+      document.write('"    on_blur="');
+      document.write('document.formulario.cbo_dia_boleta.focus();');
+      document.write('" >');
+      if (CantidadDirecciones > 1) {
+         document.writeln('<option value="" selected>&lt;Seleccione una Direcci&oacute;n&gt;<\/option>');
+         LlenaCombo(CantidadDirecciones,arr_direcciones,"iddir","descdir",-1);
+      }
+      else if (CantidadDirecciones == 1) {
+              LlenaCombo(CantidadDirecciones,arr_direcciones,"iddir","descdir",arr_direcciones['iddir1']);
+           }
+      document.write('<\/select>  <font color="#FF0000"><strong>*<\/strong><\/nobr><\/font>');
+      document.write('<table class="normal">  <tr align="left">  <td> Comuna&nbsp<\/td><td>');
+      document.write('<input type="text" class="disabled" onfocus="document.formulario.cbo_dia_boleta.focus();" name="txt_comuna" value="">');
+      document.write('&nbsp&nbsp&nbsp&nbsp<\/td> <td> Fono <\/td><td>');
+      document.write('<input type="text" class="disabled" onfocus="document.formulario.cbo_dia_boleta.focus();" name="txt_telefono" value="">');
+      document.write('&nbsp&nbsp&nbsp&nbsp<\/td> <td>  Fax <\/td><td>');
+      document.write('<input type="text" class="disabled" onfocus="document.formulario.cbo_dia_boleta.focus();" name="txt_fax" value="">');
+      document.write('<\/td> <\/tr>');
+      if (CantidadDirecciones == 1) {
+         asigna_dato_a_hidden(document.formulario.txt_comuna,obtieneComuna(arr_direcciones['cod_comuna1']));
+         asigna_dato_a_hidden(document.formulario.txt_telefono,arr_direcciones['fono1']);
+         asigna_dato_a_hidden(document.formulario.txt_fax,arr_direcciones['fax1']);
+      }
+      else if (xml_values['pre_llenado'] == 'SI') { 
+              selecciona_direccion();
+      }
+      document.write('<\/table><\/td><\/tr><tr align="left"><td vAlign=top><font size="2" face="Arial"><br><b>');
+      if (xml_values['sin_destinatario']=='SI') 
+         document.write("Ingrese la fecha de la boleta:");
+      else 
+         document.write("Ingrese la fecha de la boleta y datos de identificaci&oacute;n del destinatario:");
+      document.write('<\/b><\/font><\/td>  <\/tr>  <tr align="left"> <td vAlign=top> <table width="600" border="0" cellspacing="0" cellpadding="0">');
+      document.write('<tr align="left"> <td><font size="2" face="Arial">Fecha  de Boleta<\/font><\/td>');
+      document.write('<td><font size="2" face="Arial"> <select name="cbo_dia_boleta">'); 
+      for(i=1;i<=31;i++)
+         if (Number(xml_values['dia_actual'])==i)
+            document.write('<option value="'+ (i>9 ? i: '0'+i) +'" selected>'+ (i>9 ? i: '0'+i) +'<\/option>');
+         else
+            document.write('<option value="'+  (i>9 ? i: '0'+i) +'">'+  (i>9 ? i: '0'+i) +'<\/option>');
+      document.write('<\/select>  \/  <select name="cbo_mes_boleta" id="cbo_mes_boleta">');
+      for(i=1;i<=12;i++)
+         if (Number(xml_values['mes_actual'])==i)
+            document.write('<option value="'+  (i>9 ? i: '0'+i) +'" selected>'+ nombreMes(i) +'<\/option>');
+         else
+            document.write('<option value="'+  (i>9 ? i: '0'+i) +'">'+ nombreMes(i) +'<\/option>');
+      document.write('<\/select>   \/  <select name="cbo_anio_boleta" id="cbo_anio_boleta">  ');
+      listaAnos(Number(xml_values['anio_actual']),Number(xml_values['anio_actual'])+1);
+      document.write('<\/select>  <\/font><font color="#FF0000"><strong>*<\/strong><\/nobr><\/font><\/td><\/tr>');
+    </script> 
+
+
+
+
+
+    <script type="text/javascript" >
+      document.write('<tr align="left"><td><font size="2" face="Arial">Rut Destinatario<\/font><\/td>');
+      document.write('<td><font size="2" face="Arial"><input name="txt_rut_destinatario" type="text" size="8" maxlength="8" onBlur="ValidaRut();">   - ');
+      document.write('<input name="txt_dv_destinatario" type="text" size="1" maxlength="1" onBlur="toUpper(this);ValidaRut();"><font color="#FF0000"><strong>*<\/strong><\/nobr><\/font>');
+	  document.write('<\/tr><tr align="left"><td><font size="2" face="Arial">Nombres Destinatario<\/font><\/td>');
+      document.write('<td><font size="2" face="Arial"><input name="txt_nombres_destinatario" type="text" size="20" maxlength="50">');
+      document.write('<\/font><\/td><\/tr><tr align="left"> ');
+      document.write('<td><font size="2" face="Arial">Domicilio Destinatario<\/font><\/td>');
+      document.write('<td><font size="2" face="Arial"><input name="txt_domicilio_destinatario" type="text" size="60" maxlength="100">');
+      document.write('<\/font><font color="#FF0000"><strong>*<\/strong><\/nobr><\/font><\/td>');
+      document.write('<\/tr> <tr align="left"> <td><font size="2" face="Arial, Helvetica, sans-serif">Regi&oacute;n<\/font><\/td> <td>');
+      document.write('<SELECT name="cod_region" onChange=\'NuevocambiaComunasDyn(this.value,"cbo_comuna"  ,true); document.formulario.txt_comuna_destinatario.value="";\'>');
+      document.write('<option value="ee" selected><font size="1">Seleccione Regi&oacute;n<\/font><\/option>');
+      selRegiones('');   
+      document.write('<\/SELECT> <\/tr> <tr align="left">  <td> <font size="2" face="Arial, Helvetica, sans-serif">Comuna<\/font><\/td> <td>');
+      document.write('<SELECT name="cbo_comuna" id="cbo_comuna" onfocus="copiarComuna(this);" onchange="cambiaBlanco(this); copiarComuna(this);">');
+      document.write('<option value="" selected><font size="1">Seleccione Comuna<\/font><\/option> ');
+      document.write(strSelComunasDyn("","",document.formulario.cod_region.value));  
+      document.write('<\/SELECT>  <input name="txt_comuna_destinatario" type="hidden" maxlength="40">  ');
+      document.write('<\/font><font color="#FF0000"><strong>*<\/strong><\/nobr><\/font>  <\/td> <\/tr>');
+    </script> 
+
+
+ 
+    <script type="text/javascript" >
+      document.write('<\/table>');
+      if (xml_values['pre_llenado'] == 'SI' && xml_values['rut_receptor'] != '0') {  
+         pre_llenar_datos_dest();
+      }
+      document.write('<br>    <font class="normal">');
+      document.write('<b>Ingrese el detalle y valores correspondientes a las prestaciones profesionales:<\/b> ');
+      document.write('<\/font> <table width="650" border="0" cellspacing="0" cellpadding="0"  id="tabla_de_prestaciones">');
+      document.write('<tr align="left"> <td><font size="2" face="Arial">Prestaci&oacute;n  1<\/font><\/td>');
+      document.write('<td><font size="2" face="Arial"> ');
+      document.write('<input type="text" name="desc_prestacion_1"  size="60" maxlength="100" id="desc_prestacion_1">');
+      document.write('<\/font><font color="#FF0000"><strong>*<\/strong><\/nobr><\/font><\/td>');
+      document.write('<td><font size="2" face="Arial">Valor 1&nbsp;<\/font><\/td>');
+      document.write('<td><font size="2" face="Arial"> ');
+      document.write('<input type="text" name="valor_prestacion_1" size="8" maxlength="8" id="valor_prestacion_1">');
+      document.write('<\/font><font color="#FF0000"><strong>*<\/strong><\/nobr><\/font><\/td>');
+      document.write('<\/tr>  <tr align="left"> <td><font size="2" face="Arial">Prestaci&oacute;n   2<\/font><\/td>');
+      document.write('<td><font size="2" face="Arial"> ');
+      document.write('<input type="text" name="desc_prestacion_2"  size="60" maxlength="100" id="desc_prestacion_2">');
+      document.write('<\/font><\/td> <td><font size="2" face="Arial">Valor  2&nbsp;<\/font><\/td>');
+      document.write('<td><font size="2" face="Arial"> ');
+      document.write('<input type="text" name="valor_prestacion_2" size="8" maxlength="8" id="valor_prestacion_2">');
+      document.write('<\/font><\/td> <\/tr> <tr align="left"> ');
+      document.write('<td><font size="2" face="Arial">Prestaci&oacute;n 3<\/font><\/td>');
+      document.write('<td><font size="2" face="Arial"> ');
+      document.write('<input type="text" name="desc_prestacion_3"  size="60" maxlength="100" id="desc_prestacion_3">');
+      document.write('<\/font><\/td> <td><font size="2" face="Arial">Valor 3&nbsp;<\/font><\/td>');
+      document.write('<td><font size="2" face="Arial"> ');
+      document.write('<input type="text" name="valor_prestacion_3" size="8" maxlength="8" id="valor_prestacion_3">');
+      document.write('<\/font><\/td> <\/tr> <tr align="left"> ');
+      document.write('<td><font size="2" face="Arial">Prestaci&oacute;n   4<\/font><\/td>');
+      document.write('<td><font size="2" face="Arial"> ');
+      document.write('<input type="text" name="desc_prestacion_4"  size="60" maxlength="100" id="desc_prestacion_4">');
+      document.write('<\/font><\/td> <td><font size="2" face="Arial">Valor 4&nbsp;<\/font><\/td>');
+      document.write('<td><font size="2" face="Arial"> ');
+      document.write('<input type="text" name="valor_prestacion_4" size="8" maxlength="8" id="valor_prestacion_4">');
+      document.write('<\/font><\/td>  <\/tr>  ');
+      if (xml_values['pre_llenado'] == 'SI') {  
+         if (CantidadPrestaciones > 4) {
+            var i; 
+            for (i = 5 ; i <= CantidadPrestaciones;i++) {
+                document.write('<tr align="left">');
+                document.write('<td><font size="2" face="Arial">Prestaci&oacute;n '+i+'&nbsp&nbsp<\/font><\/td>');
+                document.write('<td><font size="2" face="Arial"> ');
+                document.write('<input type="text" name="desc_prestacion_'+i+'"size="60" maxlength="100" id="desc_prestacion_'+i+'">');
+                document.write('<td><font size="2" face="Arial">Valor '+i+'&nbsp;<\/font><\/td>');
+                document.write('<td><font size="2" face="Arial"> ');
+                document.write('<input type="text" name="valor_prestacion_'+i+'" size="8" maxlength="8" id="valor_prestacion_'+i+'">');
+                document.write('<\/tr>');
+            }
+         }
+         pre_llenar_prestaciones();
+      }
+      document.write('<\/table><\/td><\/tr><\/table>');
+    </SCRIPT>
+    <table  width=700 border="0" cellspacing="0" cellpadding="0">
+      <tr> 
+        <td align="left">
+          <input type="button" onclick="AgregafilaCrossBrowser('tabla_de_prestaciones')" value="Mas prestaciones...">
+        </td>
+      </tr>
+      <tr> 
+        <td align="center"> 
+          <input name="cmdAceptar" type="button" value="Confirmar Emisi&oacute;n" onclick="GuardaNuevasFilasEnHidden();presionaBoton('validar')">
+        </td>
+      </tr>
+    </table>
+  </form>
+</CENTER>
+</DIV>
+</BODY>
+</HTML>
+
+

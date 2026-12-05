@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html>
+   <head>
+      <meta charset="utf-8"/>
+      <meta http-equiv="X-UA-Compatible" content="IE=edge"/>
+      <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+      <meta name="description" content=""/>
+      <meta name="author" content=""/>
+      <title>Autenticaci&oacute;n</title>
+      <!-- librerias que incluyen lo necesario para operar responsivo -->
+      <script type="text/javascript" src="https://zeusr.sii.cl/AUT2000/js/loadBarra.js"></script>
+      <script type="text/javascript">
+      
+               if (typeof AUToff != 'undefined') {
+               if (AUToff=='true'){
+                              window.location.href = 'http://www.sii.cl/pagina/actualizada/suspension/hpi_suspension.htm';
+               }
+               }
+
+        function callOne() {
+		var ref="";
+ 		var arr=(location + '').split('?');
+                if (arr.length>1) {
+                        for(i=1;i<arr.length;i++) { 
+                                if (i > 1)
+                                        ref = ref + "?" +  arr[i];
+                                else
+                                        ref = ref + arr[i];
+                        }
+
+			ref = ref.replace(/#/g, '-GATO-')
+		} 
+                window.location.href= "/cgi_AUT2000/InitClaveUnicaP.cgi?code=411&REF="+ref;
+        };
+
+      </script>
+
+
+<style type="text/css">
+@media (min-width: 320px){
+    #blockColorblindContent{
+      display: none;
+    }
+    .web-sii.cuerpo {
+        background-color: #eee;
+        padding: 45px 0 0;
+        margin-top: 55px;
+    }
+    .web-sii.cuerpo .container {
+        padding-left: 0px;
+        padding-right: 0px;
+    }
+    #autenticacion_contribuyentes{
+       width: 100%;
+       float: left;
+       display: block;
+    }
+    #autenticacion_contribuyentes h1{
+    	font-size: 22px;
+    	text-align: center;
+    	color: #002a46;
+    	font-weight: bold;
+    	margin-bottom: 20px;
+    	margin-top: 0;
+    }
+    #autenticacion_contribuyentes form{
+        width: 300px;
+        display: block;
+        margin: 0 auto 0;
+    }
+    #autenticacion_contribuyentes #auth_top{
+        width: 300px;
+        height: 70px;
+    }
+    #autenticacion_contribuyentes #auth_bottom{
+        display: block;
+        width: 300px;
+        background-color: #ffffff;
+        padding: 20px 24px 10px;
+	box-shadow: 2px 2px 7px #ccc;
+	-moz-box-shadow: 2px 2px 7px #ccc;
+	-webkit-box-shadow: 2px 2px 7px #ccc;
+    	z-index: 2;
+    }
+    #autenticacion_contribuyentes .auth_left{
+        width: 300px;
+        height: 70px;
+        float: left;
+        display: block;
+        background-color: #002a46;
+        cursor: pointer;
+	box-shadow: 2px 2px 7px #ccc;
+	-moz-box-shadow: 2px 2px 7px #ccc;
+	-webkit-box-shadow: 2px 2px 7px #ccc;
+    	z-index: 1;
+    }
+    #autenticacion_contribuyentes .auth_left img{
+        display: block;
+        margin: 13px auto 0;
+        width: 130px;
+    }
+    #autenticacion_contribuyentes .auth_right{
+        width: 150px;
+        height: 70px;
+        display: block;
+        float: left;
+    }
+    #autenticacion_contribuyentes .form-control{
+        border: 1px solid #ccc;
+        width: 100%;
+        height: 35px;
+    }
+    #autenticacion_contribuyentes .form-control::placeholder { /* Chrome, Firefox, Opera, Safari 10.1+ */
+      color: #bbb;
+      opacity: 1; /* Firefox */
+      font-weight: normal ;
+    }
+    #autenticacion_contribuyentes .form-control:-ms-input-placeholder { /* Internet Explorer 10-11 */
+      color: #bbb;
+      font-weight: normal;
+    }
+    #autenticacion_contribuyentes .form-control::-ms-input-placeholder { /* Microsoft Edge */
+      color: #bbb;
+      font-weight: normal;
+    }
+    #autenticacion_contribuyentes #rutcntr.form-control{
+        margin-bottom: 15px;
+    }
+    #autenticacion_contribuyentes label{
+        font-size: 14px;
+        color: #002a46;
+        margin-bottom: 3px;
+    }
+    #autenticacion_contribuyentes #clave.form-control{
+        margin-bottom: 30px;
+    }
+    #autenticacion_contribuyentes #bt_ingresar{
+        text-transform: uppercase;
+        font-weight: bold;
+        font-size: 14px;
+        margin: 0px auto 5px;
+        background-color: #002c48;
+        border: none;
+        display: block;
+        width: 100%;
+        padding: 8px;
+        border-radius: 0px;
+    }
+    #autenticacion_contribuyentes #bt_ingresar:hover{
+        background-color: #eb510d;
+    }
+    #autenticacion_contribuyentes #bt_ingresar:focus{
+        color: #fff;
+    }
+    #autenticacion_contribuyentes #bt_ingresar:visited{
+        color: #fff;
+    }
+    #autenticacion_contribuyentes #bt_ingresar img{
+        width: 28px;
+        vertical-align: top;
+        margin-top: 4px;
+        margin-right: 5px;
+    }
+    #autenticacion_contribuyentes .linea{
+        background-color: #e7e6e5;
+        width: 100%;
+        height: 3px;
+    }
+    #autenticacion_contribuyentes .txt_info{
+        width: 100%;
+        height: 88px;
+        padding-top: 7px;
+        margin-top: 6px;
+        margin-bottom: 35px;
+        color: #888;
+        font-weight: bold;
+        font-size: 13px;
+        display: block;
+        background-color: #fff;
+        box-shadow: 2px 2px 7px #ccc;
+        -moz-box-shadow: 2px 2px 7px #ccc;
+        -webkit-box-shadow: 2px 2px 7px #ccc;
+    }
+    #autenticacion_contribuyentes .txt_info span.btn_cu{
+        margin: 6px auto 10px;
+        display: block;
+        font-size: 12px;
+        text-align: center;
+    }
+    #autenticacion_contribuyentes .txt_info img{
+        display: block;
+        float: left;
+        width: 105px;
+        margin: 5px 0 0 0px;
+    }
+    #autenticacion_contribuyentes .box_icons{
+        display: block;
+        margin: 15px auto 15px;
+    }
+    #autenticacion_contribuyentes .box_icons .item{
+        width: 33%;
+        height: 80px;
+        float: left;
+        text-decoration-color: #a7a7a7;
+        cursor: pointer;
+    }
+    #autenticacion_contribuyentes .box_icons .item:hover span{
+        text-decoration: underline;
+    }
+    #autenticacion_contribuyentes .box_icons .item:hover i{
+        color: #002a46;
+    }
+    #autenticacion_contribuyentes .box_icons .item:visited{
+        color: #888;
+    }
+    #autenticacion_contribuyentes .box_icons .item i{
+        width: 100%;
+        text-align: center;
+        font-size: 34px;
+        color: #c7522c;
+    }
+    #autenticacion_contribuyentes .box_icons .item img{
+	     margin:0 auto 3px;
+	     display:block;
+         width: 30px;
+    }
+    #autenticacion_contribuyentes .box_icons .item span{
+        color: #888;
+        font-weight: bold;
+        font-size: 10px;
+        text-align: center;
+        display: block;
+    }
+    #autenticacion_contribuyentes_info{
+        width: 100%;
+        float: left;
+        margin-top: 110px;
+        display: none;
+    }
+    #autenticacion_contribuyentes_info .item_auth{
+        width: calc(100% - 20px);
+        padding: 0 20px;
+        margin-bottom: 15px;
+        max-width: 400px;
+    }
+    #autenticacion_contribuyentes_info .item_auth_left{
+        width: 60px;
+        height: 60px;
+        float: left;
+        display: block;
+        font-size: 34px;
+        border: 2px solid #002c48;
+        border-radius: 50px;
+        padding-top: 10px;
+        color: #002c48;
+        text-align: center;
+    }
+    #autenticacion_contribuyentes_info .item_auth_left img{
+        width: 38px;
+        margin-top: -9px;
+    }
+    #autenticacion_contribuyentes_info .item_auth_left i{
+        font-size: 34px;
+        border: 2px solid #002c48;
+        border-radius: 50px;
+        padding-top: 10px;
+        color: #002c48;
+        width: 60px;
+        height: 60px;
+        text-align: center;
+    }
+    #autenticacion_contribuyentes_info .item_auth_right{
+        width: calc(100% - 80px);
+        min-height: 60px;
+        display: table;
+        float: left;
+        margin-left: 15px;
+    }
+    #autenticacion_contribuyentes_info .item_auth_right span{
+        display: table-cell;
+        vertical-align: middle;
+        font-size: 13px;
+        color: #002c48;
+        text-align: justify;
+    }
+    .web-sii footer{
+        padding: 25px 15px 10px;
+        margin-top: 10px;
+    }
+    .btn-cu .texto {
+        padding-left: 3px;
+        padding-top: 1px;
+        text-decoration: underline;
+    }
+    .btn-cu.btn-color-estandar {
+        background-color: #0f69c4;
+        color: #fff;
+    }
+    .btn-cu.btn-s {
+        width: 135px;
+        min-width: 130px;
+        height: 36px;
+        padding: 8px 12px 8px 7px !important;
+        font-size: 14px;
+        margin: 0px auto;
+    }
+    .btn-cu {
+        display: flex;
+        justify-content: center;
+        font-family: Roboto,sans-serif;
+        font-weight: 400;
+        text-align: center;
+        vertical-align: middle;
+        -webkit-user-select: none;
+        -moz-user-select: none;
+        -ms-user-select: none;
+        user-select: none;
+        border-radius: 0;
+    }
+    .btn-cu.btn-color-estandar .cl-claveunica {
+        background: url(../img/cu-blanco.svg);
+    }
+    .btn-cu.btn-s .cl-claveunica {
+        width: 20px;
+        height: 20px;
+        background-size: 20px 20px;
+    }
+    .btn-cu .cl-claveunica {
+        display: inline;
+        float: left;
+        text-indent: -9999px;
+    }
+    .btn-cu.btn-s:link,
+    .btn-cu.btn-s:visited{
+        color: white;
+    }
+    .btn-cu.btn-s:hover {
+        color: white;
+        background-color:#0c549c;
+    }
+}
+
+@media (min-width: 768px) {
+    #autenticacion_contribuyentes {
+        width: 50%;
+        float: left;
+    }
+#autenticacion_contribuyentes h1 {
+    font-size: 22px;
+    text-align: right;
+    color: #002a46;
+    font-weight: bold;
+    margin-bottom: 20px;
+    margin-top: 0;
+}
+    .web-sii footer .container {
+      width: calc(750px - 45px);
+    }
+    #autenticacion_contribuyentes_info {
+        width: 50%;
+        float: left;
+        margin-top: 110px;
+        display: block;
+    }
+    #autenticacion_contribuyentes form {
+        width: 300px;
+        display: block;
+        margin: 0 20px 0 0;
+        float: right;
+    }
+    .web-sii.cuerpo {
+        margin-top: 0px;
+    }
+}
+@media (min-width: 992px) {
+.web-sii footer .container {
+    width: calc(970px - 40px);
+}
+}
+@media (min-width: 1200px) {
+.web-sii footer .container {
+    width: calc(1170px - 40px);
+}
+}
+      </style>
+   </head>
+   <body>
+      <div id="my-wrapper">
+         <script type="text/javascript">mostrar("0")</script> 
+         <div class="web-sii cuerpo">
+            <div class="container">
+
+
+               <div id="autenticacion_contribuyentes">
+			<h1>Identificaci&oacute;n de Contribuyentes</h1>
+                    <form class="form-inline" method="post" onsubmit="return ejecuta_opcion();" action="/cgi_AUT2000/CAutInicio.cgi" name="myform" id="myform" autocomplete="off">
+                        <div id="auth_top">
+                            <div class="auth_left">
+                                <img src="../img/logo_ct.png">
+                            </div>
+                        </div>
+                        <div id="auth_bottom">
+                            <input type="hidden" id="rut" name="rut">
+                            <input type="hidden" id="dv" name="dv">
+                            <input type="hidden" id="referencia" value="" name="referencia">
+                            <input type="hidden" id="code" name="411">
+                            <label>RUT</label>
+                            <input id="rutcntr" class="form-control" type="text" name="rutcntr" placeholder="Ej: 123456789" onblur="javascript:formatoRut(this.value,this.id)" maxlength="12" autofocus>
+                            <label>Ingresar Clave Tributaria</label>
+                            <input id="clave" class="form-control" type="password" name="clave" maxlenght="25">
+							<div id = "alert_placeholder"></div>
+                            <button id="bt_ingresar" class="btn btn-default" title="Ingresar">
+                                <img src="../img/icon_key.png">Ingresar
+                            </button>
+                            <div class="clearfix"></div>
+                            <div class="box_icons">
+								 <a href="https://www2.sii.cl/admin-cntr/noauthz/obtener-clave-tributaria" role="button" class="item">
+                                     <img src="../img/solicita_pass.png"><span>Solicitar<br>Clave</span> 
+                                 </a>
+								 <a href="https://www2.sii.cl/admin-cntr/noauthz/recuperar-clave-tributaria" role="button" class="item">
+                                   <img src="../img/recuperar_pass.png"> <span>Recuperar<br>Clave</span> 
+                                 </a>
+                                 <script type="text/javascript">
+                                    var referenciaII="";
+                                    var arr=(location + '').split('?');
+                                    if (arr.length>1) 
+                                    for(i=1;i<arr.length;i++) referenciaII= referenciaII + "?" + arr[i];
+										var referenciaIICod = encodeURIComponent(referenciaII);
+										var xliga='/AUT2000/InicioAutenticacion/IngresoCertificado.html';
+										var atis ='mienlace';
+								    document.write('<a role="button" id="mienlace" class="item" href="/AUT2000/InicioAutenticacion/IngresoCertificado.html' +referenciaIICod+ '" onclick="ducere(referenciaIICod,xliga,atis);"><img src="../img/ingresar_certificado_digital.png"><span>Ingresar con Certificado Digital</span></a> ');
+                                 </script>
+                            </div>
+                            <div class="clearfix"></div>
+                        </div>
+
+            			<div class="txt_info">
+            			    <span class="btn_cu">Tambi&eacute;n puedes ingresar con tu Clave&Uacute;nica</span>
+                            <!--<img src="../img/logo_claveunica.png" alt="ClaveUnica">-->
+                            <div class="clearfix"></div>
+                            <a class="btn-cu btn-s btn-color-estandar" href="#" title="Iniciar sesiÃ³n de ClaveÃ?nica" id="myHref" onclick="callOne();">
+                                <span class="cl-claveunica"></span>
+                                <span class="texto">Iniciar sesiÃ³n</span>
+                            </a>
+            			</div>
+
+                    </form>
+               </div>
+
+               <div id="autenticacion_contribuyentes_info">
+                    <div class="item_auth">
+                        <div class="item_auth_left">
+                            <img src="../img/ic_auth_i1.png">
+                        </div>
+                        <div class="item_auth_right">
+                            <span>No solicitaremos claves ni datos personales en nuestros canales de contacto.</span>
+                        </div>
+                        <div class="clearfix"></div>
+                    </div>
+                    <div class="item_auth">
+                        <div class="item_auth_left">
+                            <img src="../img/ic_auth_i2.png">
+                        </div>
+                        <div class="item_auth_right">
+                            <span>Cambia la Clave Tributaria peri&oacute;dicamente.</span>
+                        </div>
+                        <div class="clearfix"></div>
+                    </div>
+                    <div class="item_auth">
+                        <div class="item_auth_left">
+                            <img src="../img/ic_auth_i3.png">
+                        </div>
+                        <div class="item_auth_right">
+                            <span>No enviamos por correo electr&oacute;nico ning&uacute;n tipo de link o acceso directo donde solicitemos ingresar 	la clave.</span>
+                        </div>
+                        <div class="clearfix"></div>
+                    </div>
+               </div>
+  
+         </div>
+
+               <!--fin 'web-sii cuerpo'-->
+         <!-- Inicio Div Pie de Pagina -->
+            <script type="text/javascript">mostrarPie()</script>
+         <script type='text/javascript' src="/AUT2000/js/AutAll.js"></script>
+         <div class="hiddenInViewSource" id="dialog-message" title="ALERTAS INFORMATIVAS"></div>
+
+	<!--
+         <script type="text/javascript" src="https://zeus.sii.cl/admin/CertificaAut.js"></script>
+            <div id='certifica' style='position:absolute; width:0; height:0; z-index:6; top: 0; left: 0; visibility: hidden'>       
+               <script type="text/javascript">
+                  certifica(10429,'autResponsivo','ingrutcl');
+               </script>
+            </div>
+	-->
+      
+      </div><!--fin 'my-wrapper'-->  
+   </body>
+</html>

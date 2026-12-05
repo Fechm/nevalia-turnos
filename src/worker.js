@@ -1,3 +1,4 @@
+import { ClienteSii, ErrorSii, ClaveSiiRechazada, RETENCIONES, parseRut, comunaSiiPorCodigo, aLatin1, LARGO_GLOSA } from "./sii.js";
 // Nevalia Turnos — API (Cloudflare Worker + D1)
 // Los archivos estáticos de /public los sirve Cloudflare; aquí sólo llegan /api/*.
 
@@ -35,7 +36,7 @@ export const DEFAULT_SETTINGS = {
 
 const USER_PUBLIC_FIELDS =
   "id, team_id, username, name, role, in_rotation, orden, active, start_date, rate_day, rate_night, " +
-  "pay_type, afp_name, afp_pct, health_pct, contract_kind, pay_basis, rate_hour, salary, week_hours, must_change_pw, tour_seen";
+  "pay_type, afp_name, afp_pct, health_pct, contract_kind, pay_basis, rate_hour, salary, week_hours, must_change_pw, tour_seen, rut, sii_rechazos";
 
 export default {
   async fetch(request, env) {
@@ -162,7 +163,12 @@ async function route(request, env, url) {
     const overrides = (await db.prepare(
       "SELECT o.user_id, o.day, o.shift, o.hours, o.unpaid, o.note FROM overrides o JOIN users u ON u.id = o.user_id WHERE u.team_id = ?"
     ).bind(teamId).all()).results;
-    return json({ me: { ...me, offset: offsets[me.id] ?? null }, settings, team, payments, overrides });
+    const receptores = (await db.prepare("SELECT id, rut, nombre, domicilio, comuna, retiene FROM receptores WHERE user_id = ? ORDER BY nombre").bind(me.id).all()).results;
+    const boletas = (await db.prepare(
+      `SELECT id, folio, codigo_barras, fecha_boleta, fecha_emision, receptor_rut, receptor_nombre, glosa, monto, retencion, retiene, desde, hasta,
+              pdf IS NOT NULL AS tiene_pdf FROM boletas WHERE user_id = ? ORDER BY fecha_boleta DESC, id DESC`
+    ).bind(me.id).all()).results;
+    return json({ me: { ...me, offset: offsets[me.id] ?? null }, settings, team, payments, overrides, receptores, boletas });
   }
 
   if (path === "/api/me" && method === "PUT") {
@@ -191,6 +197,41 @@ async function route(request, env, url) {
   if (path === "/api/me/tour" && method === "POST") {
     await db.prepare("UPDATE users SET tour_seen = 1 WHERE id = ?").bind(me.id).run();
     return json({ ok: true });
+  }
+
+  // ---- Boletas de honorarios (cada persona emite las suyas, con su propia Clave Tributaria) ----
+  if (path === "/api/receptores" && method === "POST") {
+    const r = cleanReceptor(await body(request));
+    const res = await db.prepare("INSERT INTO receptores (user_id, rut, nombre, domicilio, comuna, retiene) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(me.id, r.rut, r.nombre, r.domicilio, r.comuna, r.retiene).run();
+    return json({ ok: true, id: res.meta.last_row_id });
+  }
+  const recMatch = path.match(/^\/api\/receptores\/(\d+)$/);
+  if (recMatch) {
+    const id = Number(recMatch[1]);
+    const own = await db.prepare("SELECT id FROM receptores WHERE id = ? AND user_id = ?").bind(id, me.id).first();
+    if (!own) throw new HttpError(404, "No encontramos ese receptor.");
+    if (method === "PUT") {
+      const r = cleanReceptor(await body(request));
+      await db.prepare("UPDATE receptores SET rut = ?, nombre = ?, domicilio = ?, comuna = ?, retiene = ? WHERE id = ?")
+        .bind(r.rut, r.nombre, r.domicilio, r.comuna, r.retiene, id).run();
+      return json({ ok: true });
+    }
+    if (method === "DELETE") {
+      await db.prepare("DELETE FROM receptores WHERE id = ?").bind(id).run();
+      return json({ ok: true });
+    }
+  }
+  const pdfMatch = path.match(/^\/api\/boletas\/(\d+)\/pdf$/);
+  if (pdfMatch && method === "GET") {
+    const row = await db.prepare("SELECT folio, pdf FROM boletas WHERE id = ? AND user_id = ?").bind(Number(pdfMatch[1]), me.id).first();
+    if (!row || !row.pdf) throw new HttpError(404, "No tenemos el PDF de esa boleta. Puedes bajarlo desde sii.cl.");
+    return new Response(new Uint8Array(row.pdf), {
+      headers: { "content-type": "application/pdf", "content-disposition": `inline; filename="boleta-${row.folio}.pdf"`, "cache-control": "private, no-store" },
+    });
+  }
+  if ((path === "/api/boletas/revisar" || path === "/api/boletas/emitir") && method === "POST") {
+    return boletaSii(db, me, await body(request), path.endsWith("emitir"));
   }
 
   // ---- Administración ----
@@ -408,6 +449,89 @@ export function rotationOffsets(users, cycleLength) {
 }
 
 // ---------- Validación ----------
+
+function cleanReceptor(b) {
+  const rut = parseRut(b.rut);
+  if (!rut) throw new HttpError(400, "El RUT del receptor no es válido. Revisa el dígito verificador.");
+  const nombre = str(b.nombre, 50), domicilio = str(b.domicilio, 100);
+  if (!nombre) throw new HttpError(400, "Escribe el nombre o razón social del receptor.");
+  if (!domicilio) throw new HttpError(400, "Escribe el domicilio del receptor: el SII lo exige.");
+  if (!comunaSiiPorCodigo(b.comuna)) throw new HttpError(400, "Elige la comuna del receptor.");
+  return { rut: `${rut.cuerpo}-${rut.dv}`, nombre, domicilio, comuna: Number(b.comuna), retiene: b.retiene === false || b.retiene === 0 || b.retiene === "0" ? 0 : 1 };
+}
+
+// Revisa (vista previa del SII, sin emitir) o emite una boleta. La clave llega en el pedido, se usa
+// para entrar al SII y se descarta: no se guarda ni se escribe en ningún registro.
+async function boletaSii(db, me, b, emitir) {
+  const rutEmisor = parseRut(b.rut);
+  if (!rutEmisor) throw new HttpError(400, "Tu RUT no es válido. Revisa el dígito verificador.");
+  const clave = typeof b.clave === "string" ? b.clave : "";
+  if (!clave) throw new HttpError(400, "Escribe tu Clave Tributaria del SII.");
+  const rec = await db.prepare("SELECT * FROM receptores WHERE id = ? AND user_id = ?").bind(Number(b.receptor_id), me.id).first();
+  if (!rec) throw new HttpError(400, "Elige a quién le emites la boleta.");
+  const [cuerpo, dv] = rec.rut.split("-");
+  const fecha = dateOrThrow(b.fecha, "Fecha de la boleta inválida.");
+  const monto = Number(b.monto);
+  const glosa = aLatin1(str(b.glosa, 200));
+  if (glosa.length > LARGO_GLOSA) throw new HttpError(400, `El detalle de la boleta puede tener hasta ${LARGO_GLOSA} caracteres.`);
+  const datos = {
+    fechaBoleta: fecha, monto, glosa,
+    receptor: { rut: { cuerpo, dv }, nombre: rec.nombre, domicilio: rec.domicilio, comuna: comunaSiiPorCodigo(rec.comuna) },
+    retencion: rec.retiene ? RETENCIONES.receptor : RETENCIONES.emisor,
+    mostrarDescripcion: Boolean(b.mostrar_descripcion),
+  };
+  const rutTexto = `${rutEmisor.cuerpo}-${rutEmisor.dv}`;
+  if (emitir) {
+    // Evita emitir dos veces lo mismo por un doble toque o un reintento.
+    const dup = await db.prepare(
+      "SELECT folio FROM boletas WHERE user_id = ? AND fecha_boleta = ? AND monto = ? AND receptor_rut = ? AND created_at > datetime('now', '-15 minutes')"
+    ).bind(me.id, fecha, monto, rec.rut).first();
+    if (dup && !b.repetir) throw new HttpError(409, `Hace un momento ya emitiste una boleta igual (folio ${dup.folio}). Si de verdad quieres otra, confírmalo.`);
+  }
+  const cliente = new ClienteSii();
+  let sesion;
+  try {
+    sesion = await cliente.iniciarSesion(rutEmisor, clave);
+  } catch (e) {
+    if (e instanceof ClaveSiiRechazada) {
+      await db.prepare("UPDATE users SET sii_rechazos = sii_rechazos + 1, rut = ? WHERE id = ?").bind(rutTexto, me.id).run();
+      const n = (await db.prepare("SELECT sii_rechazos FROM users WHERE id = ?").bind(me.id).first()).sii_rechazos;
+      return json({ error: n >= 2 ? `El SII rechazó la clave ${n} veces seguidas. Un intento fallido más puede bloquearla por una hora: revísala en sii.cl antes de seguir.` : e.message, code: "clave", rechazos: n }, 400);
+    }
+    return siiError(e);
+  }
+  await db.prepare("UPDATE users SET sii_rechazos = 0, rut = ? WHERE id = ?").bind(rutTexto, me.id).run();
+  try {
+    const vista = await cliente.vistaPrevia(sesion, datos);
+    if (!emitir) return json({ ok: true, emisor: vista.emisor, borrador: vista.borrador });
+    const e = b.esperado || {};
+    if (vista.borrador.total !== Number(e.total) || vista.borrador.liquido !== Number(e.liquido) || vista.borrador.retencion !== Number(e.retencion))
+      return json({ error: "La vista previa del SII cambió desde que la revisaste. Revísala de nuevo antes de emitir.", code: "vista_previa" }, 409);
+    const boleta = await cliente.emitir(sesion, vista);
+    // La boleta ya existe en el SII: se guarda antes de intentar bajar el PDF.
+    const res = await db.prepare(
+      `INSERT INTO boletas (user_id, folio, codigo_barras, fecha_boleta, fecha_emision, receptor_rut, receptor_nombre, glosa, monto, retencion, retiene, desde, hasta)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(me.id, boleta.folio, boleta.codigoBarras, fecha, boleta.fechaEmision, rec.rut, vista.borrador.receptor || rec.nombre, glosa, monto,
+      vista.borrador.retencion, vista.borrador.retiene, isDate(b.desde) ? b.desde : null, isDate(b.hasta) ? b.hasta : null).run();
+    const id = res.meta.last_row_id;
+    let pdf = false;
+    try {
+      const bytes = await cliente.bajarPdf(sesion, boleta.codigoBarras);
+      await db.prepare("UPDATE boletas SET pdf = ? WHERE id = ?").bind(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), id).run();
+      pdf = true;
+    } catch { /* la boleta está emitida igual; el PDF se baja desde sii.cl */ }
+    return json({ ok: true, boleta: { id, ...boleta, pdf } });
+  } catch (e) {
+    return siiError(e);
+  }
+}
+
+function siiError(e) {
+  if (e instanceof ErrorSii) return json({ error: e.message, code: e.codigo }, e.codigo === "no_responde" ? 503 : 400);
+  console.error(e);
+  return json({ error: "No se pudo completar la operación con el SII. No se emitió ninguna boleta.", code: "interno" }, 500);
+}
 
 function str(v, max) { return typeof v === "string" ? v.trim().slice(0, max) : ""; }
 function isDate(s) { return typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s + "T00:00:00Z")); }

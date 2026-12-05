@@ -1,0 +1,99 @@
+<!-- capturada desde: https://loa.sii.cl/cgi_IMT/TMBECN_BoletaHonorariosElectronica.cgi -->
+<html><head>
+<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1">
+<title>BOLETA DE HONORARIOS ELECTRONICA</title>
+<link rel="stylesheet" href="/IMT/GLB_estilos.css" type="text/css">
+<script src="https://zeus.sii.cl/admin/barranav.js" type="text/javascript"></script><script type="text/javascript" src="https://zeus.sii.cl/AUT2000/js/ajaxutils.js"></script>
+<script type="text/javascript" src="https://zeus.sii.cl/AUT2000/js/validaUtil.js"></script>
+<script type="text/javascript" src="https://zeus.sii.cl/admin/js/GLB_links.js"></script>
+<script type="text/javascript" src="https://zeus.sii.cl/admin/js/asistente_calculos_renta.js"></script>
+<script src="https://zeusr.sii.cl/admin/js/encuestas.js"></script>
+
+<script type="text/javascript" src="/IMT/js/GLB_links.js"></script>
+<script type="text/javascript" src="/IMT/js/GLB_Util.js">/*---*/</script>
+<script type="text/javascript" src="/IMT/js/GLB_comunas.js">/*---*/</script>
+<script type="text/javascript" src="/IMT/js/TMBECN_Emision.js">/*---*/</script>
+<script type="text/javascript" src="/AUT2000/js/validaUtil.js">/*---*/</script>
+<script type="text/javascript" src="/AUT2000/js/manejaAutenticacion.js"></script>
+<script type="text/javascript" src="/IMT/js/GLB_ManejoCookies.js">/*---*/</script>
+<script type="text/javascript">
+<!-- Control Back-Refresh -->
+if (getCookie(BCK_TMBECN)) {
+        redireccion(IDX_TMBECN);  
+    }
+else {
+    setCookieTODOS(BCK_TMBECN,document.lastModified);
+  }
+<!-- Control Back-Refresh -->
+
+function fVer_bhe() {
+  document.form1.action ="TMBCOT_ConsultaBoletaPdf.cgi?txt_codigobarras="+ xml_values['cod_barras']+ "&veroriginal=si&origen=SEPTIMO&enviar=si";
+  document.form1.submit();
+}
+
+</script>
+
+<script type="">
+
+var xml_values = new Array();
+xml_values['nombre_archivo']    = "bhe_11111111-123";
+xml_values['codigo_inferior']   = "90000000000001";
+xml_values['cod_barras']        = "1111111100123ABC1234";
+
+
+</script>
+
+</head>
+<body link="#003399" onload="initkeys();">
+<center>
+  <table cellspacing="1" width="900" border="0">
+    <tbody><tr> 
+      <td align="left">
+        <script type="text/javascript">mostrar();</script>
+      </td>
+    </tr>
+  </tbody></table>
+  <table cellspacing="1" width="700" border="0">
+    <tbody><tr align="left"><td colspan="2">&nbsp;</td></tr>
+	<tr>
+      <td colspan="2" align="center"><strong><font face="Arial" size="4">BOLETA DE HONORARIOS ELECTRONICA<br></font></strong>
+	  </td>
+    </tr>
+  </tbody></table>
+  <form name="form1" method="post" action="p09-boleta_sociedades_profesionales.htm">
+    <script type="text/javascript">
+      CampoOculto("origen","SEPTIMO");          
+      CampoOculto("txt_codigo_barra" ,xml_values['cod_barras']);
+      document.write('<iframe name="prueba" scrolling="auto" width="700" height="550" marginwidth="0" marginheight="0" frameborder="1" ');
+      document.write('src="/IMT/pdf/' + xml_values['nombre_archivo'] + '.html" >');
+      document.write('Si lees esto, tu navegador no soporta iframes (Hasta IE4 los soporta, deberías actualizarte!) <\/iframe> ');
+    </script>
+    <table width="700" border="0" cellspacing="0" cellpadding="0">
+       <tbody><tr>
+         <td align="center">
+           <input name="cmdimprimiroriginal" type="button" id="cmdimprimiroriginal" value="Ver Boleta" onclick="fVer_bhe();">
+
+
+ 
+           &nbsp;&nbsp;&nbsp;
+           <input name="cmdenviar" type="button" id="cmdenviar" value="Enviar Boleta por e-mail" onclick="presionaBoton('preparar_envio');">
+
+
+ 
+         </td>
+       </tr>
+       <tr> 
+         <td align="center">
+           <input name="cmdemitir1" type="button" id="cmdemitir1" value="Emitir nueva boleta" onclick="getLink('LNK_TMBECN');">
+           &nbsp;&nbsp;
+           <input name="cmdemitir2" type="button" id="cmdemitir2" value="Emitir boleta con prellenado" onclick="getLink('LNK_TMBECN_PRE');">
+         </td>
+       </tr>
+    </tbody></table>
+  </form>
+</center>
+
+
+
+
+</body></html>

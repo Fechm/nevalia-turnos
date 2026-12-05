@@ -20,11 +20,17 @@ Sistema de **4to turno**: calendario rotativo justo, cálculo de remuneraciones 
   - Recargo configurable en feriados (feriados de Chile 2026–2027 precargados).
 - **Pagos:** el administrador registra los pagos y la app muestra el saldo por pagar a la fecha (líquido ganado − pagado).
 - **Acceso:** cada integrante sólo ve sus propios montos y pagos; ve el calendario del equipo sin montos.
+- **Boletas de honorarios electrónicas** (`src/sii.js`): quien trabaja a honorarios emite su BHE desde Resumen («Emitir boleta») o Pagos → Mis boletas. La app propone el monto bruto y el detalle del período; la persona elige el receptor (clínica u hospital guardado, con quién retiene), escribe su RUT y su **Clave Tributaria, que se usa sólo para ese pedido y no se guarda**, revisa la vista previa del propio SII —con los giros de 2ª categoría que el SII imprime y la opción de mostrar además la descripción de actividades— y emite. Se guardan el folio, el código de barras y el PDF.
+  - Es un port del robot de la plataforma Nevalia (telemed-backend, `src/modules/boletas/sii/`), por la vía del contribuyente y sin navegador. A diferencia de Nevalia, permite que retenga el receptor (lo normal cuando paga una clínica).
+  - El ingreso al SII nunca se reintenta solo (la clave se bloquea tras varios rechazos); tras 2 rechazos seguidos se avisa.
+  - No se emite nada sin leer y revisar la vista previa del SII; si el portal cambia, se detiene con «El portal del SII cambió».
+  - Pruebas con páginas guardadas del portal: `node test/sii.test.mjs` (no contacta al SII).
 - **Tutorial guiado** (`public/tour.js`): la primera vez que alguien entra, un recorrido resalta cada sección y la explica, con Omitir, Anterior y Siguiente (también flechas del teclado, Esc y deslizar en el teléfono). Los pasos cambian según el rol y el tipo de horario. Después sólo se repite si la persona lo pide: botón «?» de la cabecera o Ajustes → Cuenta → Ver tutorial. Que ya se vio se guarda en la cuenta (`users.tour_seen`), así que no vuelve a aparecer solo en otro teléfono o computador; para mostrarlo de nuevo a todos tras un cambio grande: `UPDATE users SET tour_seen = 0`.
 
 ## Arquitectura
 
 - `src/worker.js` — API en Cloudflare Workers (sesiones con cookie HttpOnly, contraseñas con PBKDF2).
+- `src/sii.js` — cliente del portal del SII para emitir boletas de honorarios.
 - `schema.sql` — tablas de Cloudflare D1 (SQLite).
 - `public/` — interfaz (HTML/CSS/JS sin build), `calc.js` con todos los cálculos, `sw.js` y `manifest.webmanifest` para instalarla.
 
