@@ -644,3 +644,9 @@ body.tour-open { overscroll-behavior: none; }
 .tip[hidden] { display: none; }
 @media (prefers-reduced-motion: no-preference) { .tip { transition: opacity .12s ease, transform .12s ease; } }
 @media print { .tip { display: none !important; } }
+
+/* Calendario editable con un toque (administrador o uso personal) */
+.month .cell[role="button"] { cursor: pointer; }
+.month .cell[role="button"]:hover { filter: brightness(.97); box-shadow: inset 0 0 0 1px var(--brand-teal); }
+.month .cell[role="button"]:focus-visible { outline: 2px solid var(--brand-teal); outline-offset: 1px; }
+.cal-hint { margin: -4px 0 10px; }

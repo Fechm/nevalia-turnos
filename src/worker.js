@@ -7,6 +7,7 @@ const PBKDF2_ITERATIONS = 100000; // máximo permitido en Workers
 
 export const DEFAULT_SETTINGS = {
   team_name: "Nevalia Turnos",
+  team_kind: "equipo",          // equipo · personal (una sola persona que lleva sus propios turnos y pagos)
   schedule_mode: "auto",        // auto = generador por reglas · patron = patrón fijo · semanal = horario de oficina
   week_hours: JSON.stringify(["09:00-18:00", "09:00-18:00", "09:00-18:00", "09:00-18:00", "09:00-18:00", "", ""]),
   break_minutes: "60",          // colación no pagada en jornadas de más de 5 horas
@@ -86,11 +87,13 @@ async function route(request, env, url) {
   const method = request.method;
   const db = env.DB;
 
-  // Cualquiera puede crear su propio equipo y queda como su administrador.
+  // Cualquiera puede crear su propio equipo (y queda como su administrador) o usar la app sólo para sí.
+  // El uso personal es un "equipo" de una persona: mismas tablas, la interfaz esconde lo del equipo.
   if (path === "/api/signup" && method === "POST") {
     const b = await body(request);
     const { username, name, password } = cleanCredentials(b, true);
-    const teamName = str(b.team_name, 60);
+    const personal = b.kind === "personal";
+    const teamName = personal ? name : str(b.team_name, 60);
     if (!teamName) throw new HttpError(400, "Ponle un nombre al equipo.");
     await usernameFree(db, username);
     const team = await db.prepare("INSERT INTO teams DEFAULT VALUES").run();
@@ -99,8 +102,14 @@ async function route(request, env, url) {
     const res = await db.prepare(
       `INSERT INTO users (team_id, username, name, pass_hash, salt, role, in_rotation, start_date)
        VALUES (?, ?, ?, ?, ?, 'admin', ?, ?)`
-    ).bind(teamId, username, name, hash, salt, b.in_rotation ? 1 : 0, today()).run();
-    await saveSettings(db, teamId, { team_name: teamName, cycle_start: today() });
+    ).bind(teamId, username, name, hash, salt, personal || b.in_rotation ? 1 : 0, today()).run();
+    const initial = { team_name: teamName, cycle_start: today() };
+    if (personal) {
+      initial.team_kind = "personal";
+      // Una persona sola no se reparte turnos: sigue un patrón propio o un horario de oficina.
+      initial.schedule_mode = b.work === "oficina" ? "semanal" : "patron";
+    }
+    await saveSettings(db, teamId, initial);
     return createSession(db, res.meta.last_row_id, json({ ok: true }));
   }
 
@@ -188,6 +197,8 @@ async function route(request, env, url) {
   if (!isAdmin) throw new HttpError(403, "Sólo un administrador puede hacer esto.");
 
   if (path === "/api/users" && method === "POST") {
+    if ((await loadSettings(db, teamId)).team_kind === "personal")
+      throw new HttpError(400, "Estás en uso personal. Para sumar personas, pásate a equipo en Ajustes.");
     const b = await body(request);
     const { username, name, password } = cleanCredentials(b, true);
     await usernameFree(db, username);
@@ -259,6 +270,16 @@ async function route(request, env, url) {
     const b = await body(request);
     const s = {};
     if (b.team_name !== undefined) s.team_name = str(b.team_name, 60) || DEFAULT_SETTINGS.team_name;
+    const current = await loadSettings(db, teamId);
+    if (b.team_kind !== undefined) {
+      s.team_kind = b.team_kind === "personal" ? "personal" : "equipo";
+      if (s.team_kind === "personal") {
+        const n = await db.prepare("SELECT COUNT(*) n FROM users WHERE team_id = ?").bind(teamId).first();
+        if (n.n > 1) throw new HttpError(400, "Para volver a uso personal no puede haber otras personas en el equipo.");
+      } else if (current.team_kind === "personal" && !str(b.team_name, 60)) {
+        throw new HttpError(400, "Ponle un nombre al equipo.");
+      }
+    }
     if (b.pattern !== undefined && b.pattern !== "") {
       const pat = String(b.pattern).toUpperCase().replace(/[^DNL]/g, "");
       if (pat.length < 2 || pat.length > 60) throw new HttpError(400, "El patrón debe tener entre 2 y 60 letras D, N o L.");
@@ -267,6 +288,8 @@ async function route(request, env, url) {
     }
     if (b.cycle_start !== undefined) s.cycle_start = dateOrThrow(b.cycle_start, "Fecha de inicio inválida.");
     if (b.schedule_mode !== undefined) s.schedule_mode = ["patron", "semanal"].includes(b.schedule_mode) ? b.schedule_mode : "auto";
+    // En uso personal no hay a quién repartir turnos: el modo automático pasa a patrón fijo.
+    if ((s.team_kind ?? current.team_kind) === "personal" && (s.schedule_mode ?? current.schedule_mode) === "auto") s.schedule_mode = "patron";
     if (b.week_hours !== undefined) {
       s.week_hours = cleanWeek(b.week_hours);
       if (!JSON.parse(s.week_hours).some(Boolean)) throw new HttpError(400, "El horario semanal debe tener al menos un día de trabajo.");

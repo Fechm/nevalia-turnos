@@ -74,7 +74,7 @@ export function initTooltips() {
     if (e.pointerType === "mouse") { hide(); return; }
     const el = target(e);
     hide();
-    if (el && !el.closest("button, a, input, select, label")) {
+    if (el && !el.closest("button, a, input, select, label, [role=button]")) {
       show(el);
       hideTimer = setTimeout(hide, 2500);
     }
