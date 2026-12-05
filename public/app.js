@@ -133,6 +133,8 @@ async function boot() {
 }
 
 window.addEventListener("hashchange", () => {
+  // Hay una versión nueva publicada: cambiar de sección es buen momento para cargarla.
+  if (updateReady && !document.querySelector("dialog[open]")) { location.reload(); return; }
   const h = location.hash.slice(1) || "resumen";
   if (h !== state.view) { state.view = h; render(); }
 });
@@ -1824,8 +1826,33 @@ function ajFeriados(root) {
 }
 
 // ---------- Inicio ----------
+// La app es de una sola página: si queda abierta, nunca recarga el código. Se busca una versión nueva
+// cada 30 minutos y al volver a la pestaña; cuando el service worker nuevo toma el control, se ofrece
+// actualizar y se recarga sola en el siguiente cambio de sección.
+var updateReady = false;
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!hadController || updateReady) return; // la primera instalación no es una actualización
+    updateReady = true;
+    showUpdateBanner();
+  });
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").then((reg) => {
+      const check = () => reg.update().catch(() => {});
+      setInterval(check, 30 * 60 * 1000);
+      document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") check(); });
+    }).catch(() => {});
+  });
+}
+function showUpdateBanner() {
+  if (document.getElementById("update-bar")) return;
+  const bar = document.createElement("div");
+  bar.id = "update-bar";
+  bar.setAttribute("role", "status");
+  bar.innerHTML = '<span>Hay una versión nueva de la app.</span><button type="button" class="btn sm">Actualizar</button>';
+  bar.querySelector("button").onclick = () => location.reload();
+  document.body.appendChild(bar);
 }
 initTooltips();
 boot();
