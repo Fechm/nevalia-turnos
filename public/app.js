@@ -1137,7 +1137,7 @@ function boletasPanel() {
       <thead><tr><th>Folio</th><th>Fecha</th><th>Quién te pagó</th><th>Detalle</th><th class="num">Total</th><th></th></tr></thead>
       <tbody>${list.map((b) => `<tr><td><b>${b.folio}</b></td><td>${esc(fmtDay(dayNum(b.fecha_boleta), { year: true }))}</td>
         <td>${esc(b.receptor_nombre)}<br><span class="muted small">${esc(rutBonito(b.receptor_rut))}</span></td>
-        <td style="white-space:normal">${esc(b.glosa)}</td><td class="num">${clp(b.monto)}${b.retencion ? `<br><span class="muted small">retenido ${clp(b.retencion)}</span>` : ""}</td>
+        <td style="white-space:normal">${esc(b.glosa)}</td><td class="num">${clp(b.monto)}<br><span class="muted small">${b.retiene === "receptor" ? `te pagan ${clp(b.monto - b.retencion)}` : "impuesto lo pagas tú"}</span></td>
         <td>${b.tiene_pdf ? `<a class="btn sm ghost" href="/api/boletas/${b.id}/pdf" target="_blank" rel="noopener">PDF</a>` : ""}</td></tr>`).join("")}</tbody>
     </table></div>` : `<p class="empty">Emite aquí tu boleta de honorarios electrónica: la app arma el monto y el detalle del período y la emite en el SII con tu Clave Tributaria, que no se guarda.</p>`}
   </section>`;
@@ -1161,15 +1161,15 @@ function receptorFields(r = {}) {
     .map(([c, , n]) => `<option value="${c}" ${c === comuna?.codigo ? "selected" : ""}>${esc(comunaBonita(n))}</option>`).join("");
   return `<div class="form-grid">
       <label class="field"><span>RUT</span><input type="text" name="rut" value="${esc(r.rut || "")}" required placeholder="76.123.456-7" autocomplete="off"></label>
-      <label class="field"><span>Nombre o razón social</span><input type="text" name="nombre" value="${esc(r.nombre || "")}" maxlength="50" required placeholder="Ej: Clínica Norte SpA"></label>
+      <label class="field"><span>Nombre de la persona o empresa</span><input type="text" name="nombre" value="${esc(r.nombre || "")}" maxlength="50" required placeholder="Ej: Clínica Norte SpA o María Pérez"></label>
       <label class="field full"><span>Domicilio</span><input type="text" name="domicilio" value="${esc(r.domicilio || "")}" maxlength="100" required placeholder="Ej: Av. Providencia 1234"></label>
       <label class="field"><span>Región</span><select data-region>${REGIONES_SII.map(([n, l]) => `<option value="${n}" ${n === region ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
       <label class="field"><span>Comuna</span><select name="comuna" required>${comuna ? "" : '<option value="">Elige la comuna</option>'}${comunasDe(region)}</select></label>
     </div>
-    <div class="field"><span>¿Quién retiene el impuesto?</span>
+    <div class="field"><span>¿Cómo te pagan?</span>
       <div class="choice" role="radiogroup">
-        <label><input type="radio" name="retiene" value="1" ${r.retiene === 0 ? "" : "checked"}><b>Quien me paga</b><span>Empresas, clínicas y hospitales: retienen el impuesto y te pagan el líquido</span></label>
-        <label><input type="radio" name="retiene" value="0" ${r.retiene === 0 ? "checked" : ""}><b>Yo</b><span>Cuando te paga una persona o no retiene: tú pagas el impuesto en tu F29</span></label>
+        <label><input type="radio" name="retiene" value="1" ${r.retiene === 0 ? "" : "checked"}><b>Me pagan con el impuesto ya descontado</b><span>Lo normal en clínicas, hospitales y empresas. Ellos pagan el impuesto por ti.</span></label>
+        <label><input type="radio" name="retiene" value="0" ${r.retiene === 0 ? "checked" : ""}><b>Me pagan el total y yo pago el impuesto</b><span>Lo normal cuando te paga una persona, por ejemplo en atenciones a domicilio.</span></label>
       </div></div>`;
 }
 function bindReceptorFields(box) {
@@ -1214,11 +1214,11 @@ function openBoletaDialog({ from, to, monto, glosa }) {
             <div class="rec-pick">
               ${recs.length > 1 ? `<select name="receptor_id" aria-label="Receptor">${recs.map((r) => `<option value="${r.id}" ${r === actual ? "selected" : ""}>${esc(r.nombre)}</option>`).join("")}</select>`
                 : `<input type="hidden" name="receptor_id" value="${actual.id}"><b>${esc(actual.nombre)}</b>`}
-              <small>RUT ${esc(rutBonito(actual.rut))} · ${esc(actual.domicilio)}${com ? ", " + esc(comunaBonita(com.nombre)) : ""} · ${actual.retiene ? "retiene quien te paga" : "retienes tú"}</small>
+              <small>RUT ${esc(rutBonito(actual.rut))} · ${esc(actual.domicilio)}${com ? ", " + esc(comunaBonita(com.nombre)) : ""} · ${actual.retiene ? "te pagan con el impuesto descontado" : "te pagan el total"}</small>
             </div>
             <div class="rec-actions"><button type="button" class="btn sm ghost" id="rec-edit">Editar</button><button type="button" class="btn sm ghost" id="rec-new">+ Otro</button></div>
           </div>`
-        : `<button type="button" class="rec-empty" id="rec-new"><b>+ Agregar quién te paga</b><span>La clínica, hospital o empresa a la que le emites la boleta. Queda guardada para las próximas.</span></button>`}
+        : `<button type="button" class="rec-empty" id="rec-new"><b>+ Agregar quién te paga</b><span>La clínica, empresa o persona a la que le emites la boleta. Queda guardada para las próximas.</span></button>`}
       </div>
       <div class="form-grid">
         <label class="field"><span>Fecha de la boleta</span><input type="date" name="fecha" value="${esc(datos.fecha)}" required><small>Del mes en curso, como pide el SII.</small></label>
@@ -1299,6 +1299,9 @@ function openBoletaDialog({ from, to, monto, glosa }) {
   const showVista = () => {
     setStep("vista");
     const { emisor, borrador } = revision;
+    const pctNum = Number(borrador.porcentaje) || Number(state.data.settings.retencion_pct) || 0;
+    const pct = `${String(pctNum).replace(".", ",")} %`;
+    const impuestoPropio = Math.round(borrador.total * pctNum / 100);
     body.innerHTML = `<div class="form">
       <div class="bol-preview">
         <div class="bol-emisor">
@@ -1311,9 +1314,10 @@ function openBoletaDialog({ from, to, monto, glosa }) {
           <div class="set-row"><div class="set-label"><b>Fecha</b></div><div class="set-ctl">${esc(fmtDay(dayNum(datos.fecha), { year: true }))}</div></div>
           <div class="set-row"><div class="set-label"><b>Detalle</b></div><div class="set-ctl" style="white-space:normal">${esc(datos.glosa)}</div></div>
           <div class="set-row"><div class="set-label"><b>Total honorarios</b></div><div class="set-ctl"><b>${clp(borrador.total)}</b></div></div>
-          ${borrador.retiene === "receptor" ? `<div class="set-row"><div class="set-label"><b>Retención ${borrador.porcentaje ? String(borrador.porcentaje).replace(".", ",") + " %" : ""}</b><small>La retiene quien te paga</small></div><div class="set-ctl">−${clp(borrador.retencion)}</div></div>
-          <div class="set-row"><div class="set-label"><b>Líquido a recibir</b></div><div class="set-ctl"><b>${clp(borrador.liquido)}</b></div></div>`
-          : `<div class="set-row"><div class="set-label"><b>Retención</b><small>La declaras tú en tu F29</small></div><div class="set-ctl">—</div></div>`}
+          ${borrador.retiene === "receptor" ? `<div class="set-row"><div class="set-label"><b>Impuesto (${pct})</b><small>Lo descuenta y lo paga quien te paga</small></div><div class="set-ctl">−${clp(borrador.retencion)}</div></div>
+          <div class="set-row"><div class="set-label"><b>Te pagan</b></div><div class="set-ctl"><b>${clp(borrador.liquido)}</b></div></div>`
+          : `<div class="set-row"><div class="set-label"><b>Te pagan</b><small>El total, sin descuento</small></div><div class="set-ctl"><b>${clp(borrador.total)}</b></div></div>
+          <div class="set-row"><div class="set-label"><b>Impuesto que pagas tú (${pct})</b><small>Apártalo: se paga al SII al mes siguiente, en tu declaración mensual (Formulario 29)</small></div><div class="set-ctl">${clp(impuestoPropio)}</div></div>`}
         </div>
       </div>
       <div class="notice">Esta es la vista previa del propio SII. Al emitir, la boleta es un documento tributario válido; si te equivocas, se anula en sii.cl.</div>
