@@ -210,7 +210,7 @@ async function route(request, env, url) {
   if (recMatch) {
     const id = Number(recMatch[1]);
     const own = await db.prepare("SELECT id FROM receptores WHERE id = ? AND user_id = ?").bind(id, me.id).first();
-    if (!own) throw new HttpError(404, "No encontramos ese receptor.");
+    if (!own) throw new HttpError(404, "No encontramos a quien te paga.");
     if (method === "PUT") {
       const r = cleanReceptor(await body(request));
       await db.prepare("UPDATE receptores SET rut = ?, nombre = ?, domicilio = ?, comuna = ?, retiene = ? WHERE id = ?")
@@ -452,11 +452,11 @@ export function rotationOffsets(users, cycleLength) {
 
 function cleanReceptor(b) {
   const rut = parseRut(b.rut);
-  if (!rut) throw new HttpError(400, "El RUT del receptor no es válido. Revisa el dígito verificador.");
+  if (!rut) throw new HttpError(400, "El RUT de quien te paga no es válido. Revisa el dígito verificador.");
   const nombre = str(b.nombre, 50), domicilio = str(b.domicilio, 100);
-  if (!nombre) throw new HttpError(400, "Escribe el nombre o razón social del receptor.");
-  if (!domicilio) throw new HttpError(400, "Escribe el domicilio del receptor: el SII lo exige.");
-  if (!comunaSiiPorCodigo(b.comuna)) throw new HttpError(400, "Elige la comuna del receptor.");
+  if (!nombre) throw new HttpError(400, "Escribe el nombre o razón social de quien te paga.");
+  if (!domicilio) throw new HttpError(400, "Escribe el domicilio de quien te paga: el SII lo exige.");
+  if (!comunaSiiPorCodigo(b.comuna)) throw new HttpError(400, "Elige la comuna de quien te paga.");
   return { rut: `${rut.cuerpo}-${rut.dv}`, nombre, domicilio, comuna: Number(b.comuna), retiene: b.retiene === false || b.retiene === 0 || b.retiene === "0" ? 0 : 1 };
 }
 
@@ -468,7 +468,7 @@ async function boletaSii(db, me, b, emitir) {
   const clave = typeof b.clave === "string" ? b.clave : "";
   if (!clave) throw new HttpError(400, "Escribe tu Clave Tributaria del SII.");
   const rec = await db.prepare("SELECT * FROM receptores WHERE id = ? AND user_id = ?").bind(Number(b.receptor_id), me.id).first();
-  if (!rec) throw new HttpError(400, "Elige a quién le emites la boleta.");
+  if (!rec) throw new HttpError(400, "Elige quién te paga.");
   const [cuerpo, dv] = rec.rut.split("-");
   const fecha = dateOrThrow(b.fecha, "Fecha de la boleta inválida.");
   const monto = Number(b.monto);

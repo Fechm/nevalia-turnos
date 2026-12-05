@@ -382,10 +382,10 @@ export class ClienteSii {
     if (!Number.isInteger(datos.monto) || datos.monto <= 0 || datos.monto > 99_999_999) p.push("el monto debe ser un entero entre 1 y 99.999.999");
     const glosa = aLatin1(datos.glosa);
     if (glosa === "" || glosa.length > LARGO_GLOSA) p.push(`el detalle debe tener entre 1 y ${LARGO_GLOSA} caracteres`);
-    if (textoParaSii(datos.receptor.nombre, LARGO_NOMBRE_RECEPTOR) === "") p.push("falta el nombre del receptor");
-    if (textoParaSii(datos.receptor.domicilio, LARGO_DOMICILIO) === "") p.push("falta el domicilio del receptor");
+    if (textoParaSii(datos.receptor.nombre, LARGO_NOMBRE_RECEPTOR) === "") p.push("falta el nombre de quien te paga");
+    if (textoParaSii(datos.receptor.domicilio, LARGO_DOMICILIO) === "") p.push("falta el domicilio de quien te paga");
     if (!Object.values(RETENCIONES).includes(datos.retencion)) p.push("falta elegir quién retiene");
-    if (![datos.receptor.rut.cuerpo, datos.receptor.rut.dv, datos.receptor.comuna.nombre].every(codificable)) p.push("los datos del receptor tienen un carácter que el SII no acepta");
+    if (![datos.receptor.rut.cuerpo, datos.receptor.rut.dv, datos.receptor.comuna.nombre].every(codificable)) p.push("los datos de quien te paga tienen un carácter que el SII no acepta");
     if (p.length) throw new DatosInvalidos(p);
   }
 
@@ -503,9 +503,9 @@ export function revisarVistaPrevia(html, datos) {
   const revisar = (ok, texto) => { if (!ok) d.push(texto); };
   revisar(html.includes(ROTULO_DE_BORRADOR), "falta el rótulo de borrador");
   revisar(Number(xml.dia) === dia && Number(xml.mes) === mes && Number(xml.ano) === anio, "la fecha no calza");
-  revisar(xml.rut_destinatario === rut.cuerpo && (xml.dv_destinatario ?? "").toUpperCase() === rut.dv.toUpperCase(), "el RUT del receptor no calza");
-  revisar(comparable(xml.domicilio_destinatario ?? "") === comparable(textoParaSii(domicilio, LARGO_DOMICILIO)), "el domicilio del receptor no calza");
-  revisar(xml.comuna_destinatario === comuna.nombre, "la comuna del receptor no calza");
+  revisar(xml.rut_destinatario === rut.cuerpo && (xml.dv_destinatario ?? "").toUpperCase() === rut.dv.toUpperCase(), "el RUT de quien te paga no calza");
+  revisar(comparable(xml.domicilio_destinatario ?? "") === comparable(textoParaSii(domicilio, LARGO_DOMICILIO)), "el domicilio de quien te paga no calza");
+  revisar(xml.comuna_destinatario === comuna.nombre, "la comuna de quien te paga no calza");
   revisar(variableNumerica(html, "CantidadFilas") === 1 && detalle.desc_prestacion_2 === undefined, "la boleta no tiene una sola línea");
   revisar(comparable(detalle.desc_prestacion_1 ?? "") === comparable(aLatin1(datos.glosa)), "el texto de la línea no calza");
   revisar(Number(detalle.valor_prestacion_1) === datos.monto, "el monto de la línea no calza");
@@ -515,7 +515,7 @@ export function revisarVistaPrevia(html, datos) {
   if (datos.retencion === RETENCIONES.emisor) {
     revisar(xml.tipo_retencion === "RETCONTRIBUYENTE" && xml.es_sociedad_profesionales !== "SI" && html.includes(PIE_DE_RETENCION_DEL_EMISOR), "el pie no es el de la retención del emisor");
   } else {
-    revisar(xml.tipo_retencion === "RETRECEPTOR", "la retención no quedó a cargo del receptor");
+    revisar(xml.tipo_retencion === "RETRECEPTOR", "la retención no quedó a cargo de quien te paga");
     revisar(Number.isFinite(retenido) && Number.isFinite(liquido) && retenido > 0 && retenido + liquido === total, "la retención y el líquido no suman el total");
   }
   return {

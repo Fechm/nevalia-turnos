@@ -1134,7 +1134,7 @@ function boletasPanel() {
   return `<section class="panel">
     <div class="panel-head"><h2>Mis boletas de honorarios</h2>${emiteBoletas() ? '<button class="btn sm" id="bol-new">Emitir boleta</button>' : ""}</div>
     ${list.length ? `<div class="scroll-x"><table>
-      <thead><tr><th>Folio</th><th>Fecha</th><th>Receptor</th><th>Detalle</th><th class="num">Total</th><th></th></tr></thead>
+      <thead><tr><th>Folio</th><th>Fecha</th><th>Quién te pagó</th><th>Detalle</th><th class="num">Total</th><th></th></tr></thead>
       <tbody>${list.map((b) => `<tr><td><b>${b.folio}</b></td><td>${esc(fmtDay(dayNum(b.fecha_boleta), { year: true }))}</td>
         <td>${esc(b.receptor_nombre)}<br><span class="muted small">${esc(rutBonito(b.receptor_rut))}</span></td>
         <td style="white-space:normal">${esc(b.glosa)}</td><td class="num">${clp(b.monto)}${b.retencion ? `<br><span class="muted small">retenido ${clp(b.retencion)}</span>` : ""}</td>
@@ -1168,8 +1168,8 @@ function receptorFields(r = {}) {
     </div>
     <div class="field"><span>¿Quién retiene el impuesto?</span>
       <div class="choice" role="radiogroup">
-        <label><input type="radio" name="retiene" value="1" ${r.retiene === 0 ? "" : "checked"}><b>El receptor</b><span>Empresas, clínicas y hospitales: retienen y pagan el líquido</span></label>
-        <label><input type="radio" name="retiene" value="0" ${r.retiene === 0 ? "checked" : ""}><b>Yo</b><span>Cuando el receptor es una persona o no retiene: tú pagas el impuesto en tu F29</span></label>
+        <label><input type="radio" name="retiene" value="1" ${r.retiene === 0 ? "" : "checked"}><b>Quien me paga</b><span>Empresas, clínicas y hospitales: retienen el impuesto y te pagan el líquido</span></label>
+        <label><input type="radio" name="retiene" value="0" ${r.retiene === 0 ? "checked" : ""}><b>Yo</b><span>Cuando te paga una persona o no retiene: tú pagas el impuesto en tu F29</span></label>
       </div></div>`;
 }
 function bindReceptorFields(box) {
@@ -1209,16 +1209,16 @@ function openBoletaDialog({ from, to, monto, glosa }) {
     const actual = recs.find((r) => String(r.id) === String(datos.receptor_id)) || recs[0];
     const com = actual ? comunaPorCodigo.get(Number(actual.comuna)) : null;
     body.innerHTML = `<form class="form" id="bol-datos">
-      <div class="field"><span>Receptor</span>
+      <div class="field"><span>Quién te paga</span>
         ${recs.length ? `<div class="rec-card">
             <div class="rec-pick">
               ${recs.length > 1 ? `<select name="receptor_id" aria-label="Receptor">${recs.map((r) => `<option value="${r.id}" ${r === actual ? "selected" : ""}>${esc(r.nombre)}</option>`).join("")}</select>`
                 : `<input type="hidden" name="receptor_id" value="${actual.id}"><b>${esc(actual.nombre)}</b>`}
-              <small>RUT ${esc(rutBonito(actual.rut))} · ${esc(actual.domicilio)}${com ? ", " + esc(comunaBonita(com.nombre)) : ""} · ${actual.retiene ? "retiene el receptor" : "retienes tú"}</small>
+              <small>RUT ${esc(rutBonito(actual.rut))} · ${esc(actual.domicilio)}${com ? ", " + esc(comunaBonita(com.nombre)) : ""} · ${actual.retiene ? "retiene quien te paga" : "retienes tú"}</small>
             </div>
             <div class="rec-actions"><button type="button" class="btn sm ghost" id="rec-edit">Editar</button><button type="button" class="btn sm ghost" id="rec-new">+ Otro</button></div>
           </div>`
-        : `<button type="button" class="rec-empty" id="rec-new"><b>+ Agregar receptor</b><span>La clínica, hospital o empresa que te paga. Queda guardada para las próximas boletas.</span></button>`}
+        : `<button type="button" class="rec-empty" id="rec-new"><b>+ Agregar quién te paga</b><span>La clínica, hospital o empresa a la que le emites la boleta. Queda guardada para las próximas.</span></button>`}
       </div>
       <div class="form-grid">
         <label class="field"><span>Fecha de la boleta</span><input type="date" name="fecha" value="${esc(datos.fecha)}" required><small>Del mes en curso, como pide el SII.</small></label>
@@ -1246,9 +1246,9 @@ function openBoletaDialog({ from, to, monto, glosa }) {
   };
 
   const showReceptor = (r) => {
-    body.innerHTML = `<form class="form" id="bol-rec"><h3 style="margin:0">${r ? "Editar receptor" : "Nuevo receptor"}</h3>${receptorFields(r || {})}
+    body.innerHTML = `<form class="form" id="bol-rec"><h3 style="margin:0">${r ? "Editar quién te paga" : "¿Quién te paga?"}</h3>${receptorFields(r || {})}
       <p class="error" role="alert"></p>
-      <div class="dlg-foot">${r ? '<button type="button" class="btn ghost danger left" id="rec-del">Eliminar</button>' : ""}<button type="button" class="btn" id="rec-back">Volver</button><button type="submit" class="btn primary">Guardar receptor</button></div></form>`;
+      <div class="dlg-foot">${r ? '<button type="button" class="btn ghost danger left" id="rec-del">Eliminar</button>' : ""}<button type="button" class="btn" id="rec-back">Volver</button><button type="submit" class="btn primary">Guardar</button></div></form>`;
     const f = $("#bol-rec", body);
     bindReceptorFields(f);
     $("#rec-back", f).onclick = showDatos;
@@ -1307,11 +1307,11 @@ function openBoletaDialog({ from, to, monto, glosa }) {
           ${emisor.descripcion ? `<label class="check"><input type="checkbox" id="bol-desc" ${emisor.mostrarDescripcion ? "checked" : ""}> <span>Mostrar también la descripción de actividades: <b>${esc(emisor.descripcion)}</b></span></label>` : ""}
         </div>
         <div class="set-list">
-          <div class="set-row"><div class="set-label"><b>Receptor</b><small>Como aparece en el SII</small></div><div class="set-ctl">${esc(borrador.receptor)}</div></div>
+          <div class="set-row"><div class="set-label"><b>Quién te paga</b><small>Como aparece en el SII</small></div><div class="set-ctl">${esc(borrador.receptor)}</div></div>
           <div class="set-row"><div class="set-label"><b>Fecha</b></div><div class="set-ctl">${esc(fmtDay(dayNum(datos.fecha), { year: true }))}</div></div>
           <div class="set-row"><div class="set-label"><b>Detalle</b></div><div class="set-ctl" style="white-space:normal">${esc(datos.glosa)}</div></div>
           <div class="set-row"><div class="set-label"><b>Total honorarios</b></div><div class="set-ctl"><b>${clp(borrador.total)}</b></div></div>
-          ${borrador.retiene === "receptor" ? `<div class="set-row"><div class="set-label"><b>Retención ${borrador.porcentaje ? String(borrador.porcentaje).replace(".", ",") + " %" : ""}</b><small>La retiene el receptor</small></div><div class="set-ctl">−${clp(borrador.retencion)}</div></div>
+          ${borrador.retiene === "receptor" ? `<div class="set-row"><div class="set-label"><b>Retención ${borrador.porcentaje ? String(borrador.porcentaje).replace(".", ",") + " %" : ""}</b><small>La retiene quien te paga</small></div><div class="set-ctl">−${clp(borrador.retencion)}</div></div>
           <div class="set-row"><div class="set-label"><b>Líquido a recibir</b></div><div class="set-ctl"><b>${clp(borrador.liquido)}</b></div></div>`
           : `<div class="set-row"><div class="set-label"><b>Retención</b><small>La declaras tú en tu F29</small></div><div class="set-ctl">—</div></div>`}
         </div>
