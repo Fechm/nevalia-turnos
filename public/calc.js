@@ -149,6 +149,14 @@ export function plannedShift(user, n, ctx) {
   return ctx.pattern[idx];
 }
 
+// Turno que le tocaba y que quedó sin cubrir a propósito ("D", "N" o null).
+export function heldShift(user, n, ctx) {
+  const o = ctx.overrides.get(`${user.id}|${dayStr(n)}`);
+  if (!o || o.shift !== "L" || !Number(o.hold)) return null;
+  const p = plannedShift(user, n, ctx);
+  return p === "D" || p === "N" ? p : null;
+}
+
 // Días con turnos sin cubrir (sólo modo automático): Map<día, {D, N}>
 export function scheduleGaps(ctx, from, to) {
   const out = [];
@@ -230,6 +238,9 @@ function ensureSchedule(ctx, upTo) {
     const assigned = new Map();
     let needD = ctx.daySlots, needN = ctx.nightSlots;
     for (const o of ctx.ovByDay.get(n) || []) {
+      // Turno que queda sin cubrir a propósito: el reparto sigue como si lo hubiera hecho,
+      // así nadie más lo toma y el resto del calendario no cambia.
+      if (Number(o.hold) && o.shift === "L") continue;
       assigned.set(o.user_id, o.shift);
       if (o.shift === "D") needD--;
       else if (o.shift === "N") needN--;

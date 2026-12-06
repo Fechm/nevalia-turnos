@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS overrides (
   shift    TEXT NOT NULL CHECK (shift IN ('D','N','L','T')),  -- T = trabaja (horario semanal)
   hours    REAL,                      -- horas de ese día, si difieren del horario
   unpaid   INTEGER NOT NULL DEFAULT 0, -- libre sin goce de sueldo (se descuenta del sueldo mensual)
+  hold     INTEGER NOT NULL DEFAULT 0, -- libre que queda sin cubrir: el resto del calendario no se reacomoda
   note     TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (user_id, day)
 );

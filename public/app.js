@@ -1,7 +1,7 @@
 import {
   SHIFT_LABEL, AFPS, dayNum, dayStr, weekday, todayStr, daysInMonth, makeContext, shiftOf, plannedShift,
   isHoliday, periodSummary, periodRange, shiftPeriod, periodLabel, PERIODS, fmtDay, monthName, dowShort, clp,
-  monthlyDeductions, grossByDay, scheduleGaps, ruleIssues, breaksRest,
+  monthlyDeductions, grossByDay, scheduleGaps, ruleIssues, breaksRest, heldShift,
   parseWeek, spanHours, fmtHours, weekOf, hoursOf, weekSummary, payBasis, plannedHours, hourValue,
 } from "./calc.js";
 import { startTour, tourActive } from "./tour.js";
@@ -693,9 +693,13 @@ function teamCalendar(first, last) {
   const days = [];
   for (let n = first; n <= last; n++) days.push(n);
   const cover = days.map((n) => {
-    let d = 0, nn = 0;
-    for (const u of people) { const s = shiftOf(u, n, ctx).shift; if (s === "D") d++; else if (s === "N") nn++; }
-    return { d, n: nn };
+    let d = 0, nn = 0, hd = 0, hn = 0;
+    for (const u of people) {
+      const s = shiftOf(u, n, ctx).shift, h = heldShift(u, n, ctx);
+      if (s === "D") d++; else if (s === "N") nn++;
+      if (h === "D") hd++; else if (h === "N") hn++;
+    }
+    return { d, n: nn, hd, hn };
   });
   const auto = ctx.mode === "auto";
   const off = office();
@@ -705,7 +709,8 @@ function teamCalendar(first, last) {
   // Sólo cuentan como hueco los días desde el inicio de la planificación
   const short = (n, have, need) => need > 0 && have < need && (!auto || n >= ctx.cycleStart);
   const stats = people.map((u) => ({ u, g: grossByDay(u, first, last, ctx) }));
-  const hasGap = cover.some((c, i) => short(days[i], c.d, needD) || short(days[i], c.n, needN));
+  const hasGap = cover.some((c, i) => short(days[i], c.d + c.hd, needD) || short(days[i], c.n + c.hn, needN));
+  const heldCells = people.flatMap((u) => days.filter((n) => heldShift(u, n, ctx)).map((n) => `${u.name} el ${fmtDay(n)}`));
   const badCells = people.flatMap((u) => days.filter((n) => breaksRest(u, n, ctx)).map((n) => `${u.name} el ${fmtDay(n)}`));
 
   return `
@@ -719,15 +724,18 @@ function teamCalendar(first, last) {
       <tbody>${people.map((u) => `<tr><td class="name" data-tip="${esc(u.name)}">${esc(u.name)}</td>${days.map((n) => {
         const { shift, override } = shiftOf(u, n, ctx);
         const bad = breaksRest(u, n, ctx);
-        return `<td><button type="button" class="${shift || "none"} ${override ? "ov" : ""} ${bad ? "bad" : ""}" ${admin ? `data-ov="${u.id}|${n}"` : "tabindex='-1'"} aria-label="${esc(u.name)} ${esc(fmtDay(n))}: ${shift === "T" ? cellText(u, n, shift) + " horas" : shift ? SHIFT_LABEL[shift] : "sin turno"}${bad ? ", sin descanso después de noche" : ""}" data-tip="${esc(u.name)} · ${esc(fmtDay(n, { dow: true }))}: ${shift === "T" ? cellText(u, n, shift) + " h" : shift ? SHIFT_LABEL[shift] : "sin turno"}${bad ? " · sin descanso después de una noche" : ""}${override?.note ? " · " + esc(override.note) : ""}">${cellText(u, n, shift) || "·"}</button></td>`;
+        const held = heldShift(u, n, ctx);
+        const heldTxt = held ? ` · turno de ${held === "D" ? "día" : "noche"} sin cubrir` : "";
+        return `<td><button type="button" class="${shift || "none"} ${override ? "ov" : ""} ${bad ? "bad" : ""} ${held ? "hold" : ""}" ${admin ? `data-ov="${u.id}|${n}"` : "tabindex='-1'"} aria-label="${esc(u.name)} ${esc(fmtDay(n))}: ${shift === "T" ? cellText(u, n, shift) + " horas" : shift ? SHIFT_LABEL[shift] : "sin turno"}${bad ? ", sin descanso después de noche" : ""}${heldTxt.replace(" ·", ",")}" data-tip="${esc(u.name)} · ${esc(fmtDay(n, { dow: true }))}: ${shift === "T" ? cellText(u, n, shift) + " h" : shift ? SHIFT_LABEL[shift] : "sin turno"}${bad ? " · sin descanso después de una noche" : ""}${heldTxt}${override?.note ? " · " + esc(override.note) : ""}">${cellText(u, n, shift) || "·"}</button></td>`;
       }).join("")}</tr>`).join("")}</tbody>
       <tfoot>
         ${off ? `<tr><td class="name">Trabajando</td>${working.map((c) => `<td>${c}</td>`).join("")}</tr>` : ""}
-        ${needD ? `<tr><td class="name">En turno día</td>${cover.map((c, i) => `<td class="${short(days[i], c.d, needD) ? "gap" : ""}">${c.d}</td>`).join("")}</tr>` : ""}
-        ${needN ? `<tr><td class="name">En turno noche</td>${cover.map((c, i) => `<td class="${short(days[i], c.n, needN) ? "gap" : ""}">${c.n}</td>`).join("")}</tr>` : ""}
+        ${needD ? `<tr><td class="name">En turno día</td>${cover.map((c, i) => `<td class="${short(days[i], c.d + c.hd, needD) ? "gap" : c.hd && c.d < needD ? "held" : ""}" ${c.hd ? 'data-tip="Sin cubrir a propósito"' : ""}>${c.d}</td>`).join("")}</tr>` : ""}
+        ${needN ? `<tr><td class="name">En turno noche</td>${cover.map((c, i) => `<td class="${short(days[i], c.n + c.hn, needN) ? "gap" : c.hn && c.n < needN ? "held" : ""}" ${c.hn ? 'data-tip="Sin cubrir a propósito"' : ""}>${c.n}</td>`).join("")}</tr>` : ""}
       </tfoot>
     </table></div>
     ${badCells.length ? `<div class="notice warn">Turnos sin descanso después de una noche (borde rojo): ${esc(badCells.join(", "))}. ${admin ? "Tócalos para revisar quién más puede cubrir." : ""}</div>` : ""}
+    ${heldCells.length ? `<div class="notice small">Turnos que se dejaron sin cubrir a propósito (borde punteado): ${esc(heldCells.join(", "))}. No se reparten entre los demás.</div>` : ""}
     ${hasGap ? `<div class="notice warn">Hay turnos sin cubrir (marcados en rojo). ${auto
       ? "Nadie más está disponible ese día sin romper el descanso después de la noche. Asigna el turno a mano tocando la celda o agrega a otra persona."
       : "Revisa el patrón o los cambios de turno."}</div>` : ""}
@@ -774,7 +782,8 @@ function printTeamCalendar(first, last) {
 
   const cover = (kind, need) => days.map((n) => {
     const c = people.filter((u) => shiftOf(u, n, ctx).shift === kind).length;
-    const gap = need > 0 && c < need && (!auto || n >= ctx.cycleStart);
+    const held = people.filter((u) => heldShift(u, n, ctx) === kind).length;
+    const gap = need > 0 && c + held < need && (!auto || n >= ctx.cycleStart);
     return `<td class="cv${gap ? " gap" : ""}">${c}</td>`;
   }).join("");
 
@@ -1434,6 +1443,7 @@ function openAbsenceDialog() {
       </div>
       <label class="check" id="abs-unpaid-f"><input type="checkbox" id="abs-unpaid" name="unpaid"> Sin goce de sueldo (se descuentan esos días del sueldo)</label>
       <label class="field"><span>Detalle (opcional)</span><input type="text" id="abs-detail" name="detail" maxlength="80" placeholder="Ej: Feriado legal 2026, folio de la licencia"></label>
+      ${off ? "" : holdChoice(null, false, true)}
       <div id="abs-sum"></div>
       <p class="error" role="alert"></p>
       <div class="dlg-foot">
@@ -1462,7 +1472,7 @@ function openAbsenceDialog() {
     if (r.span > 367) { box.innerHTML = '<div class="notice warn small">El rango no puede superar un año.</div>'; return; }
     const lines = [off
       ? `Se marcarán <b>${r.days.length}</b> día(s) hábil(es) como libres, de ${r.span} día(s) del rango. Fines de semana, feriados y días fuera de su horario no cuentan.`
-      : `Se marcarán <b>${r.days.length}</b> día(s) como libres. Sus turnos se reparten entre los demás; los que no se puedan cubrir quedan en rojo.`];
+      : `Se marcarán <b>${r.days.length}</b> día(s) como libres. ${f.elements.hold?.value === "1" ? "Sus turnos quedan sin cubrir y el resto del calendario no cambia." : "Sus turnos se reparten entre los demás; los que no se puedan cubrir quedan en rojo."}`];
     if (r.existing) lines.push(`Reemplaza ${r.existing} cambio(s) ya registrado(s) en esas fechas.`);
     box.innerHTML = `<div class="notice small">${lines.join("<br>")}</div>`;
   };
@@ -1481,7 +1491,7 @@ function openAbsenceDialog() {
       if (!r.days.length) throw new Error("En ese rango no hay días de trabajo que marcar.");
       const detail = f.elements.detail.value.trim();
       const unpaid = off && payBasis(r.u, ctx) === "mensual" && f.elements.unpaid.checked;
-      const res = await api("POST", "/api/overrides/range", { user_id: r.u.id, from: r.from, to: r.to, days: r.days, unpaid, note: type + (detail ? `: ${detail}` : "") });
+      const res = await api("POST", "/api/overrides/range", { user_id: r.u.id, from: r.from, to: r.to, days: r.days, unpaid, hold: !off && f.elements.hold?.value === "1", note: type + (detail ? `: ${detail}` : "") });
       await loadData(); dlg.close(); renderShell();
       toast(`Ausencia registrada para ${r.u.name}: ${res.changed} día(s) de ${type.toLowerCase()}`);
     });
@@ -1564,7 +1574,7 @@ function openOverrideDialog(userId, n) {
   const dlg = openDialog("Cambio de turno", `
     <form class="form" id="ov-form">
       <p><b>${esc(u.name)}</b> · ${esc(fmtDay(n, { dow: true }))} ${dayStr(n).slice(0, 4)}<br><span class="muted small">${ctx.mode === "auto"
-        ? (cur.override ? "Este día tiene un cambio manual." : `Según el reparto automático: ${planned ? SHIFT_LABEL[planned] : "sin turno"}.`) + " Desde este día el resto del calendario se reacomoda solo, respetando el descanso."
+        ? (cur.override ? "Este día tiene un cambio manual." : `Según el reparto automático: ${planned ? SHIFT_LABEL[planned] : "sin turno"}.`) + " Si lo cambias, los días siguientes se reacomodan solos, respetando el descanso (salvo que dejes el turno sin cubrir)."
         : `Según el patrón le toca: ${planned ? SHIFT_LABEL[planned] : "sin turno"}`}</span></p>
       <div class="seg" role="radiogroup">
         ${[["", ctx.mode === "auto" ? "Automático" : "Según patrón"], ["D", "Día"], ["N", "Noche"], ["L", "Libre"]].map(([v, l]) =>
@@ -1578,13 +1588,15 @@ function openOverrideDialog(userId, n) {
     </form>`);
   const f = $("#ov-form", dlg);
   let chosen = cur.override ? cur.override.shift : "";
+  let hold = Boolean(Number(cur.override?.hold));
   const showIssues = () => {
     const issues = ruleIssues(u, n, chosen, ctx);
     $("#ov-issues", dlg).innerHTML = issues.length
       ? `<div class="notice warn small"><b>Este cambio rompe las reglas de descanso:</b><ul style="margin:4px 0 0;padding-left:18px">${issues.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>Puedes guardarlo igual si no hay otra opción; quedará marcado en rojo en el calendario.</div>`
       : chosen === "L" && (planned === "D" || planned === "N")
-        ? `<div class="notice small">El ${planned === "D" ? "turno de día" : "turno de noche"} se reasigna solo a alguien disponible que no rompa el descanso. Si no hay nadie, quedará sin cubrir y marcado en rojo para que decidas.</div>`
+        ? holdChoice(planned, hold)
         : "";
+    $$('[name="hold"]', dlg).forEach((r) => (r.onchange = () => { hold = r.value === "1"; }));
     $("#ov-save", dlg).textContent = issues.length ? "Guardar igual" : "Guardar";
   };
   showIssues();
@@ -1596,10 +1608,23 @@ function openOverrideDialog(userId, n) {
   f.addEventListener("submit", (e) => {
     e.preventDefault();
     submitting(f, async () => {
-      await api("PUT", "/api/overrides", { user_id: userId, day: dayStr(n), shift: chosen || null, note: f.elements.note.value });
+      await api("PUT", "/api/overrides", { user_id: userId, day: dayStr(n), shift: chosen || null, hold: chosen === "L" && hold, note: f.elements.note.value });
       await loadData(); dlg.close(); renderShell(); toast("Turno actualizado");
     });
   });
+}
+
+// Qué pasa con el turno que la persona no hará: que lo tome otra persona o dejarlo sin cubrir.
+function holdChoice(planned, hold, plural = false) {
+  const auto = state.data.ctx.mode === "auto";
+  const turno = plural ? "sus turnos" : planned === "D" ? "el turno de día" : "el turno de noche";
+  return `<div class="field"><span>¿Qué pasa con ${turno}?</span>
+    <div class="choice" role="radiogroup">
+      <label><input type="radio" name="hold" value="0" ${hold ? "" : "checked"}><b>Que ${plural ? "los cubra" : "lo cubra"} otra persona</b><span>${auto
+        ? "El sistema busca a alguien disponible y reacomoda los días siguientes. Si no hay nadie, queda en rojo."
+        : "Queda marcado en rojo hasta que se lo asignes a alguien."}</span></label>
+      <label><input type="radio" name="hold" value="1" ${hold ? "checked" : ""}><b>Dejar${plural ? "los" : "lo"} sin cubrir</b><span>Si nadie ${plural ? "los toma" : "lo toma"} o la persona alcanzó a estar un rato. El resto del calendario queda igual.</span></label>
+    </div></div>`;
 }
 
 // Quiénes del equipo están ese día y si podrían tomar un turno sin romper el descanso.

@@ -161,7 +161,7 @@ async function route(request, env, url) {
       : await db.prepare("SELECT * FROM payments WHERE user_id = ? ORDER BY pay_date DESC, id DESC").bind(me.id).all()
     ).results;
     const overrides = (await db.prepare(
-      "SELECT o.user_id, o.day, o.shift, o.hours, o.unpaid, o.note FROM overrides o JOIN users u ON u.id = o.user_id WHERE u.team_id = ?"
+      "SELECT o.user_id, o.day, o.shift, o.hours, o.unpaid, o.hold, o.note FROM overrides o JOIN users u ON u.id = o.user_id WHERE u.team_id = ?"
     ).bind(teamId).all()).results;
     const receptores = (await db.prepare("SELECT id, rut, nombre, domicilio, comuna, retiene FROM receptores WHERE user_id = ? ORDER BY nombre").bind(me.id).all()).results;
     const boletas = (await db.prepare(
@@ -401,10 +401,11 @@ async function route(request, env, url) {
         hours = Math.round(hours * 100) / 100;
       }
       const unpaid = shift === "L" && b.unpaid ? 1 : 0;
+      const hold = shift === "L" && b.hold ? 1 : 0;
       await db.prepare(
-        `INSERT INTO overrides (user_id, day, shift, hours, unpaid, note) VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(user_id, day) DO UPDATE SET shift = excluded.shift, hours = excluded.hours, unpaid = excluded.unpaid, note = excluded.note`
-      ).bind(userId, day, shift, hours, unpaid, str(b.note, 120)).run();
+        `INSERT INTO overrides (user_id, day, shift, hours, unpaid, hold, note) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id, day) DO UPDATE SET shift = excluded.shift, hours = excluded.hours, unpaid = excluded.unpaid, hold = excluded.hold, note = excluded.note`
+      ).bind(userId, day, shift, hours, unpaid, hold, str(b.note, 120)).run();
     }
     return json({ ok: true });
   }
@@ -426,11 +427,12 @@ async function route(request, env, url) {
     for (const d of days) if (!isDate(d) || d < from || d > to) throw new HttpError(400, `Día fuera del rango: ${d}`);
     if (!days.length) throw new HttpError(400, "No hay días que marcar en ese rango.");
     const unpaid = b.unpaid ? 1 : 0;
+    const hold = b.hold ? 1 : 0;
     const note = str(b.note, 120);
     await db.batch(days.map((d) => db.prepare(
-      `INSERT INTO overrides (user_id, day, shift, hours, unpaid, note) VALUES (?, ?, 'L', NULL, ?, ?)
-       ON CONFLICT(user_id, day) DO UPDATE SET shift = 'L', hours = NULL, unpaid = excluded.unpaid, note = excluded.note`
-    ).bind(userId, d, unpaid, note)));
+      `INSERT INTO overrides (user_id, day, shift, hours, unpaid, hold, note) VALUES (?, ?, 'L', NULL, ?, ?, ?)
+       ON CONFLICT(user_id, day) DO UPDATE SET shift = 'L', hours = NULL, unpaid = excluded.unpaid, hold = excluded.hold, note = excluded.note`
+    ).bind(userId, d, unpaid, hold, note)));
     return json({ ok: true, changed: days.length });
   }
 

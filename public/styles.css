@@ -715,3 +715,7 @@ dialog.dlg-boleta { width: min(600px, calc(100vw - 24px)); }
 #update-bar .btn { background: var(--brand-teal-dark); color: #fff; border-color: transparent; }
 @media (min-width: 900px) { #update-bar { bottom: 24px; } }
 @media print { #update-bar { display: none !important; } }
+
+/* Turno que quedó sin cubrir a propósito */
+.team-grid td button.hold { outline: 1.5px dashed var(--warn); outline-offset: -3px; }
+.team-grid tfoot td.held { color: var(--warn); font-weight: 600; }
