@@ -395,7 +395,8 @@ async function route(request, env, url) {
       const shift = String(b.shift).toUpperCase();
       if (!["D", "N", "L", "T"].includes(shift)) throw new HttpError(400, "Turno inválido.");
       let hours = null;
-      if (shift === "T" && b.hours !== undefined && b.hours !== null && b.hours !== "") {
+      // Horas: las de un día de horario semanal, o las que alcanzó a estar en un turno que quedó sin cubrir.
+      if ((shift === "T" || (shift === "L" && b.hold)) && b.hours !== undefined && b.hours !== null && b.hours !== "") {
         hours = Number(b.hours);
         if (!Number.isFinite(hours) || hours <= 0 || hours > 24) throw new HttpError(400, "Las horas deben estar entre 0 y 24.");
         hours = Math.round(hours * 100) / 100;

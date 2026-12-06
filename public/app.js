@@ -454,6 +454,10 @@ function cellText(u, n, shift) {
   const ctx = state.data.ctx;
   if (shift === "T") return fmtHours(hoursOf(u, n, ctx));
   if (shift === "L" && ctx.mode === "semanal" && Number(ctx.overrides.get(`${u.id}|${dayStr(n)}`)?.unpaid)) return "SG";
+  if (shift === "L" && ctx.mode !== "semanal") {
+    const o = ctx.overrides.get(`${u.id}|${dayStr(n)}`);
+    if (o && Number(o.hold) && Number(o.hours) > 0) return `${fmtHours(Number(o.hours))}h`;
+  }
   return shift || "";
 }
 const legendHTML = () => office()
@@ -553,8 +557,9 @@ function viewResumen(root) {
           : basis === "mensual" ? `<div><span>Sueldo de ${clp(u.salary)}, proporcional a los días del período (${s.countWork} días trabajados, ${fmtHours(s.hours)} h)</span><span>${clp(s.gross - s.extraAmount + s.unpaidAmount)}</span></div>
           ${s.unpaidDays ? `<div><span>Permiso sin goce: ${s.unpaidDays} día(s)</span><span class="neg">−${clp(s.unpaidAmount)}</span></div>` : ""}
           ${s.extraHours ? `<div><span>Horas extra: ${fmtHours(s.extraHours)} h × ${clp(hourValue(u, ctx))} valor hora, con recargo de ${esc(ctx.overtimePct)} %</span><span>${clp(s.extraAmount)}</span></div>` : ""}`
-          : `<div><span>Turnos de día × ${s.countD}</span><span>${clp(s.days.filter((d) => d.shift === "D").reduce((a, d) => a + d.amount, 0))}</span></div>
-        <div><span>Turnos de noche × ${s.countN}</span><span>${clp(s.days.filter((d) => d.shift === "N").reduce((a, d) => a + d.amount, 0))}</span></div>`}
+          : `<div><span>Turnos de día × ${s.countD}</span><span>${clp(s.days.filter((d) => d.shift === "D" && !d.partial).reduce((a, d) => a + d.amount, 0))}</span></div>
+        <div><span>Turnos de noche × ${s.countN}</span><span>${clp(s.days.filter((d) => d.shift === "N" && !d.partial).reduce((a, d) => a + d.amount, 0))}</span></div>
+        ${s.countPartial ? `<div><span>Turnos incompletos: ${fmtHours(s.partialHours)} h en ${s.countPartial} turno(s), en proporción al valor del turno</span><span>${clp(s.partialAmount)}</span></div>` : ""}`}
         ${s.countHoliday && basis !== "mensual" ? `<div class="muted small"><span>Incluye recargo de ${state.data.settings.holiday_pct}% en ${s.countHoliday} feriado(s)</span><span></span></div>` : ""}
         <div class="total"><span>Bruto</span><span>${clp(s.gross)}</span></div>
         ${dedLines.map(([l, v]) => `<div><span>${l}</span><span class="${v ? "neg" : "muted"}">${v ? "−" : ""}${clp(v)}</span></div>`).join("")}
@@ -725,7 +730,7 @@ function teamCalendar(first, last) {
         const { shift, override } = shiftOf(u, n, ctx);
         const bad = breaksRest(u, n, ctx);
         const held = heldShift(u, n, ctx);
-        const heldTxt = held ? ` · turno de ${held === "D" ? "día" : "noche"} sin cubrir` : "";
+        const heldTxt = held ? ` · turno de ${held === "D" ? "día" : "noche"} sin cubrir${Number(override.hours) > 0 ? `, estuvo ${fmtHours(Number(override.hours))} h` : ""}` : "";
         return `<td><button type="button" class="${shift || "none"} ${override ? "ov" : ""} ${bad ? "bad" : ""} ${held ? "hold" : ""}" ${admin ? `data-ov="${u.id}|${n}"` : "tabindex='-1'"} aria-label="${esc(u.name)} ${esc(fmtDay(n))}: ${shift === "T" ? cellText(u, n, shift) + " horas" : shift ? SHIFT_LABEL[shift] : "sin turno"}${bad ? ", sin descanso después de noche" : ""}${heldTxt.replace(" ·", ",")}" data-tip="${esc(u.name)} · ${esc(fmtDay(n, { dow: true }))}: ${shift === "T" ? cellText(u, n, shift) + " h" : shift ? SHIFT_LABEL[shift] : "sin turno"}${bad ? " · sin descanso después de una noche" : ""}${heldTxt}${override?.note ? " · " + esc(override.note) : ""}">${cellText(u, n, shift) || "·"}</button></td>`;
       }).join("")}</tr>`).join("")}</tbody>
       <tfoot>
@@ -1133,7 +1138,7 @@ function glosaDelPeriodo(s, from, to) {
   const a = dayStr(from), b = dayStr(to);
   const mismoMes = a.slice(0, 7) === b.slice(0, 7) && a.endsWith("-01") && Number(b.slice(8)) === daysInMonth(Number(b.slice(0, 4)), Number(b.slice(5, 7)));
   const periodo = mismoMes ? `${monthName(Number(a.slice(5, 7)))} ${a.slice(0, 4)}` : `${fmtDay(from)} al ${fmtDay(to, { year: true })}`;
-  const detalle = office() ? `${fmtHours(s.hours)} horas` : [s.countD ? `${s.countD} turno${s.countD === 1 ? "" : "s"} de día` : "", s.countN ? `${s.countN} de noche` : ""].filter(Boolean).join(" y ");
+  const detalle = office() ? `${fmtHours(s.hours)} horas` : [s.countD ? `${s.countD} turno${s.countD === 1 ? "" : "s"} de día` : "", s.countN ? `${s.countN} de noche` : "", s.partialHours ? `${fmtHours(s.partialHours)} h` : ""].filter(Boolean).join(" y ");
   return `${office() ? "Servicios profesionales" : "Turnos"} ${periodo}${detalle ? ": " + detalle : ""}`.slice(0, 100);
 }
 
@@ -1589,14 +1594,30 @@ function openOverrideDialog(userId, n) {
   const f = $("#ov-form", dlg);
   let chosen = cur.override ? cur.override.shift : "";
   let hold = Boolean(Number(cur.override?.hold));
+  let partial = hold && Number(cur.override?.hours) > 0 ? String(cur.override.hours) : "";
   const showIssues = () => {
     const issues = ruleIssues(u, n, chosen, ctx);
     $("#ov-issues", dlg).innerHTML = issues.length
       ? `<div class="notice warn small"><b>Este cambio rompe las reglas de descanso:</b><ul style="margin:4px 0 0;padding-left:18px">${issues.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>Puedes guardarlo igual si no hay otra opción; quedará marcado en rojo en el calendario.</div>`
       : chosen === "L" && (planned === "D" || planned === "N")
-        ? holdChoice(planned, hold)
+        ? holdChoice(planned, hold) + (hold ? `<label class="field"><span>Horas que alcanzó a estar (opcional)</span>
+            <input type="number" name="partial" min="0" max="${ctx.shiftHours}" step="0.5" inputmode="decimal" value="${esc(partial)}" placeholder="0">
+            <small id="ov-partial-hint">Se pagan en proporción al valor del turno. Déjalo vacío si no estuvo.</small></label>` : "")
         : "";
-    $$('[name="hold"]', dlg).forEach((r) => (r.onchange = () => { hold = r.value === "1"; }));
+    $$('[name="hold"]', dlg).forEach((r) => (r.onchange = () => { hold = r.value === "1"; showIssues(); }));
+    const pin = $('[name="partial"]', dlg);
+    if (pin) {
+      const hint = () => {
+        partial = pin.value;
+        const h = Math.min(Number(pin.value) || 0, ctx.shiftHours);
+        const rate = planned === "D" ? Number(u.rate_day) || 0 : Number(u.rate_night) || 0;
+        $("#ov-partial-hint", dlg).textContent = h > 0 && rate
+          ? `Se le pagan ${clp(Math.round(rate * h / ctx.shiftHours))}: ${fmtHours(h)} de ${ctx.shiftHours} horas de un turno de ${clp(rate)}.`
+          : "Se pagan en proporción al valor del turno. Déjalo vacío si no estuvo.";
+      };
+      pin.oninput = hint;
+      hint();
+    }
     $("#ov-save", dlg).textContent = issues.length ? "Guardar igual" : "Guardar";
   };
   showIssues();
@@ -1608,7 +1629,7 @@ function openOverrideDialog(userId, n) {
   f.addEventListener("submit", (e) => {
     e.preventDefault();
     submitting(f, async () => {
-      await api("PUT", "/api/overrides", { user_id: userId, day: dayStr(n), shift: chosen || null, hold: chosen === "L" && hold, note: f.elements.note.value });
+      await api("PUT", "/api/overrides", { user_id: userId, day: dayStr(n), shift: chosen || null, hold: chosen === "L" && hold, hours: chosen === "L" && hold && Number(partial) > 0 ? Number(partial) : null, note: f.elements.note.value });
       await loadData(); dlg.close(); renderShell(); toast("Turno actualizado");
     });
   });

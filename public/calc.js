@@ -113,6 +113,7 @@ export function makeContext(settings, overrides, team = []) {
     overtimePct: Number.isFinite(Number(settings.overtime_pct)) && settings.overtime_pct !== "" && settings.overtime_pct !== undefined ? Number(settings.overtime_pct) : 50,
     pattern: settings.pattern,
     cycleStart: dayNum(settings.cycle_start),
+    shiftHours: Number(settings.shift_hours) > 0 ? Number(settings.shift_hours) : 12,
     daySlots: int(settings.day_slots, 1),
     nightSlots: int(settings.night_slots, 1),
     restAfterNight: int(settings.rest_after_night, 1),
@@ -307,7 +308,7 @@ export function isHoliday(n, ctx) {
 // Bruto devengado día a día en [from, to] (números de día, inclusive)
 export function grossByDay(user, from, to, ctx) {
   const out = { days: [], countD: 0, countN: 0, countWork: 0, hours: 0, countHoliday: 0, gross: 0,
-    extraHours: 0, extraAmount: 0, unpaidDays: 0, unpaidAmount: 0 };
+    extraHours: 0, extraAmount: 0, unpaidDays: 0, unpaidAmount: 0, partialHours: 0, partialAmount: 0, countPartial: 0 };
   const basis = payBasis(user, ctx);
   if (basis !== "turno") {
     // Horario semanal. Horas extra = las trabajadas por sobre el horario de ese día
@@ -353,7 +354,23 @@ export function grossByDay(user, from, to, ctx) {
     return out;
   }
   for (let n = from; n <= to; n++) {
-    const { shift } = shiftOf(user, n, ctx);
+    const { shift, override } = shiftOf(user, n, ctx);
+    // Turno que quedó sin cubrir, pero en el que alcanzó a estar unas horas: se pagan
+    // en proporción al valor del turno (valor ÷ horas del turno × horas que estuvo).
+    const held = override && Number(override.hours) > 0 ? heldShift(user, n, ctx) : null;
+    if (held) {
+      const hol = isHoliday(n, ctx);
+      const h = Math.min(Number(override.hours), ctx.shiftHours);
+      const rate = held === "D" ? Number(user.rate_day) || 0 : Number(user.rate_night) || 0;
+      const amount = Math.round((rate * h / ctx.shiftHours) * (hol ? 1 + ctx.holidayPct / 100 : 1));
+      out.days.push({ n, shift: held, partial: true, hours: h, holiday: hol, amount });
+      out.countPartial++;
+      out.partialHours += h;
+      out.partialAmount += amount;
+      if (hol) out.countHoliday++;
+      out.gross += amount;
+      continue;
+    }
     if (shift !== "D" && shift !== "N") continue;
     const hol = isHoliday(n, ctx);
     const base = shift === "D" ? Number(user.rate_day) || 0 : Number(user.rate_night) || 0;
