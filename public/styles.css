@@ -719,3 +719,5 @@ dialog.dlg-boleta { width: min(600px, calc(100vw - 24px)); }
 /* Turno que quedó sin cubrir a propósito */
 .team-grid td button.hold { outline: 1.5px dashed var(--warn); outline-offset: -3px; }
 .team-grid tfoot td.held { color: var(--warn); font-weight: 600; }
+
+.choice label .impact { font-weight: 600; color: var(--fg); }

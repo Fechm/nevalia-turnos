@@ -158,6 +158,26 @@ export function heldShift(user, n, ctx) {
   return p === "D" || p === "N" ? p : null;
 }
 
+// Cuántos turnos de otras personas movería guardar `change` reorganizando el calendario,
+// comparado con guardarlo sin reorganizar, en los `days` días desde ese día.
+export function reorgImpact(settings, overrides, team, change, days = 56) {
+  if (settings.schedule_mode === "patron" || settings.schedule_mode === "semanal" || !change.shift) return { cells: 0, people: 0 };
+  const key = (o) => `${o.user_id}|${o.day}`;
+  const rest = overrides.filter((o) => key(o) !== key(change));
+  const keep = makeContext(settings, [...rest, { ...change, hold: 1 }], team);
+  const reorg = makeContext(settings, [...rest, { ...change, hold: 0 }], team);
+  const from = dayNum(change.day);
+  const people = new Set();
+  let cells = 0;
+  for (const u of keep.members) {
+    for (let n = from; n < from + days; n++) {
+      if (u.id === change.user_id && n === from) continue;
+      if (shiftOf(u, n, keep).shift !== shiftOf(u, n, reorg).shift) { cells++; people.add(u.id); }
+    }
+  }
+  return { cells, people: people.size };
+}
+
 // Días con turnos sin cubrir (sólo modo automático): Map<día, {D, N}>
 export function scheduleGaps(ctx, from, to) {
   const out = [];
@@ -239,9 +259,9 @@ function ensureSchedule(ctx, upTo) {
     const assigned = new Map();
     let needD = ctx.daySlots, needN = ctx.nightSlots;
     for (const o of ctx.ovByDay.get(n) || []) {
-      // Turno que queda sin cubrir a propósito: el reparto sigue como si lo hubiera hecho,
-      // así nadie más lo toma y el resto del calendario no cambia.
-      if (Number(o.hold) && o.shift === "L") continue;
+      // Cambio que no reorganiza el calendario (un cambio entre compañeros, o un turno que queda
+      // sin cubrir): el reparto sigue como si no existiera, así el resto del calendario no cambia.
+      if (Number(o.hold) && o.shift !== "T") continue;
       assigned.set(o.user_id, o.shift);
       if (o.shift === "D") needD--;
       else if (o.shift === "N") needN--;

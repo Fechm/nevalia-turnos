@@ -402,7 +402,8 @@ async function route(request, env, url) {
         hours = Math.round(hours * 100) / 100;
       }
       const unpaid = shift === "L" && b.unpaid ? 1 : 0;
-      const hold = shift === "L" && b.hold ? 1 : 0;
+      // hold: el cambio no reorganiza el resto del calendario (en un libre, el turno queda sin cubrir).
+      const hold = shift !== "T" && b.hold ? 1 : 0;
       await db.prepare(
         `INSERT INTO overrides (user_id, day, shift, hours, unpaid, hold, note) VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(user_id, day) DO UPDATE SET shift = excluded.shift, hours = excluded.hours, unpaid = excluded.unpaid, hold = excluded.hold, note = excluded.note`
