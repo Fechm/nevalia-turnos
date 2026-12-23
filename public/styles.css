@@ -415,7 +415,12 @@ tfoot td { font-weight: 700; background: var(--surface-2); }
   padding: 4px 10px; font-size: .82rem; max-width: 140px; overflow: hidden; text-overflow: ellipsis;
 }
 .team-grid th.hol { color: var(--danger); }
-.team-grid th.today { background: var(--accent-soft); color: var(--accent); }
+/* Hoy: encabezado sólido y la columna completa marcada */
+.team-grid thead th { vertical-align: bottom; }
+.team-grid th.today { background: var(--brand-teal-dark); color: #fff; }
+.team-grid th.today .hoy { display: block; font-size: .64rem; font-weight: 800; letter-spacing: .06em; }
+.team-grid td.today { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--brand-teal-dark), inset -2px 0 0 var(--brand-teal-dark); }
+.team-grid tfoot tr:last-child td.today { box-shadow: inset 2px 0 0 var(--brand-teal-dark), inset -2px 0 0 var(--brand-teal-dark), inset 0 -2px 0 var(--brand-teal-dark); }
 .team-grid td button {
   width: 28px; height: 26px; border-radius: 6px; border: 0; font-weight: 700; font-size: .72rem; cursor: default; position: relative;
 }

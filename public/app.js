@@ -70,7 +70,7 @@ const state = {
   view: "resumen",
   personId: null,
   period: { type: "mes", anchor: TODAY() },
-  cal: { mode: "mio", anchor: TODAY() },
+  cal: { mode: "mio", anchor: TODAY(), scroll: null, toToday: false },
   payFilter: "",
   ajTab: "cuenta",
   installPrompt: null,
@@ -136,7 +136,22 @@ window.addEventListener("hashchange", () => {
   // Hay una versión nueva publicada: cambiar de sección es buen momento para cargarla.
   if (updateReady && !document.querySelector("dialog[open]")) { location.reload(); return; }
   const h = location.hash.slice(1) || "resumen";
-  if (h !== state.view) { state.view = h; render(); }
+  if (h !== state.view) { state.view = h; followToday(); render(); }
+});
+
+// Si la app quedó abierta de un día para otro, la marca de «hoy» y el mes a la vista avanzan solos.
+let lastToday = TODAY();
+function followToday() {
+  const now = TODAY();
+  if (now === lastToday) return false;
+  if (dayStr(state.cal.anchor).slice(0, 7) === dayStr(lastToday).slice(0, 7)) state.cal.anchor = now;
+  state.cal.toToday = true;
+  lastToday = now;
+  return true;
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible" || document.querySelector("dialog[open]") || tourActive()) return;
+  if (followToday() && state.data && state.view === "calendario") render();
 });
 
 function render() {
@@ -246,6 +261,10 @@ async function logout() {
 // ---------- Shell ----------
 function renderShell() {
   hideTooltip();
+  // Posición del calendario del equipo si ya estaba a la vista (ver placeTeamGrid)
+  const grid = $(".team-grid")?.parentElement;
+  state.cal.scroll = grid && !state.cal.toToday ? grid.scrollLeft : null;
+  state.cal.toToday = false;
   const admin = isAdmin();
   const solo = personal();
   const tabs = [["resumen", "Resumen"], ["calendario", "Calendario"], ["pagos", "Pagos"]];
@@ -671,6 +690,7 @@ function viewCalendario(root) {
     </div>
     ${body}`;
 
+  if (mode === "equipo") placeTeamGrid(root);
   bindPersonPicker(root, "cal-person");
   $$("[data-cmode]", root).forEach((b) => (b.onclick = () => { state.cal.mode = b.dataset.cmode; renderShell(); }));
   const pt = $("#print-team", root);
@@ -680,6 +700,7 @@ function viewCalendario(root) {
   $$("[data-cnav]", root).forEach((b) => (b.onclick = () => {
     const d = Number(b.dataset.cnav);
     state.cal.anchor = d === 0 ? TODAY() : d > 0 ? last + 1 : first - 1;
+    state.cal.toToday = true;
     renderShell();
   }));
   if (isAdmin()) $$("[data-ov]", root).forEach((b) => {
@@ -687,6 +708,19 @@ function viewCalendario(root) {
     b.onclick = open;
     if (b.tagName !== "BUTTON") b.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } };
   });
+}
+
+// Al abrir el calendario del equipo, deja a la vista la columna de hoy. Si sólo se vuelve a dibujar
+// (por ejemplo, tras guardar un cambio de turno), respeta el lugar donde estaba la persona.
+function placeTeamGrid(root) {
+  const box = $(".team-grid", root)?.parentElement;
+  if (!box) return;
+  const today = $("thead th.today", box);
+  if (state.cal.scroll !== null) box.scrollLeft = state.cal.scroll;
+  else if (today) {
+    const names = $("thead th.name", box).offsetWidth; // columna fija: tapa el borde izquierdo
+    box.scrollLeft = today.offsetLeft - names - (box.clientWidth - names - today.offsetWidth) / 2;
+  }
 }
 
 function teamCalendar(first, last) {
@@ -731,18 +765,18 @@ function teamCalendar(first, last) {
       ${admin ? '<button type="button" class="btn sm" id="absence">Registrar ausencia</button>' : ""}
       <button type="button" class="btn sm primary" id="print-team">Descargar PDF</button></div></div>
     <div class="scroll-x"><table class="team-grid ${admin ? "editable" : ""}">
-      <thead><tr><th class="name">Persona</th>${days.map((n) => `<th class="${isHoliday(n, ctx) ? "hol" : ""} ${n === t0 ? "today" : ""}">${esc(dowShort(weekday(n)).slice(0, 2))}<br>${Number(dayStr(n).slice(8))}</th>`).join("")}</tr></thead>
+      <thead><tr><th class="name">Persona</th>${days.map((n) => `<th class="${isHoliday(n, ctx) ? "hol" : ""} ${n === t0 ? "today" : ""}" ${n === t0 ? 'aria-current="date"' : ""}>${n === t0 ? '<span class="hoy">Hoy</span>' : ""}${esc(dowShort(weekday(n)).slice(0, 2))}<br>${Number(dayStr(n).slice(8))}</th>`).join("")}</tr></thead>
       <tbody>${people.map((u) => `<tr><td class="name" data-tip="${esc(u.name)}">${esc(u.name)}</td>${days.map((n) => {
         const { shift, override } = shiftOf(u, n, ctx);
         const bad = breaksRest(u, n, ctx);
         const held = uncovered(u, n);
         const heldTxt = held ? ` · turno de ${held === "D" ? "día" : "noche"} sin cubrir${Number(override.hours) > 0 ? `, estuvo ${fmtHours(Number(override.hours))} h` : ""}` : "";
-        return `<td><button type="button" class="${shift || "none"} ${override ? "ov" : ""} ${bad ? "bad" : ""} ${held ? "hold" : ""}" ${admin ? `data-ov="${u.id}|${n}"` : "tabindex='-1'"} aria-label="${esc(u.name)} ${esc(fmtDay(n))}: ${shift === "T" ? cellText(u, n, shift) + " horas" : shift ? SHIFT_LABEL[shift] : "sin turno"}${bad ? ", sin descanso después de noche" : ""}${heldTxt.replace(" ·", ",")}" data-tip="${esc(u.name)} · ${esc(fmtDay(n, { dow: true }))}: ${shift === "T" ? cellText(u, n, shift) + " h" : shift ? SHIFT_LABEL[shift] : "sin turno"}${bad ? " · sin descanso después de una noche" : ""}${heldTxt}${override?.note ? " · " + esc(override.note) : ""}">${cellText(u, n, shift) || "·"}</button></td>`;
+        return `<td${n === t0 ? ' class="today"' : ""}><button type="button" class="${shift || "none"} ${override ? "ov" : ""} ${bad ? "bad" : ""} ${held ? "hold" : ""}" ${admin ? `data-ov="${u.id}|${n}"` : "tabindex='-1'"} aria-label="${esc(u.name)} ${esc(fmtDay(n))}: ${shift === "T" ? cellText(u, n, shift) + " horas" : shift ? SHIFT_LABEL[shift] : "sin turno"}${bad ? ", sin descanso después de noche" : ""}${heldTxt.replace(" ·", ",")}" data-tip="${esc(u.name)} · ${esc(fmtDay(n, { dow: true }))}: ${shift === "T" ? cellText(u, n, shift) + " h" : shift ? SHIFT_LABEL[shift] : "sin turno"}${bad ? " · sin descanso después de una noche" : ""}${heldTxt}${override?.note ? " · " + esc(override.note) : ""}">${cellText(u, n, shift) || "·"}</button></td>`;
       }).join("")}</tr>`).join("")}</tbody>
       <tfoot>
-        ${off ? `<tr><td class="name">Trabajando</td>${working.map((c) => `<td>${c}</td>`).join("")}</tr>` : ""}
-        ${needD ? `<tr><td class="name">En turno día</td>${cover.map((c, i) => `<td class="${short(days[i], c.d + c.hd, needD) ? "gap" : c.hd && c.d < needD ? "held" : ""}" ${c.hd ? 'data-tip="Sin cubrir a propósito"' : ""}>${c.d}</td>`).join("")}</tr>` : ""}
-        ${needN ? `<tr><td class="name">En turno noche</td>${cover.map((c, i) => `<td class="${short(days[i], c.n + c.hn, needN) ? "gap" : c.hn && c.n < needN ? "held" : ""}" ${c.hn ? 'data-tip="Sin cubrir a propósito"' : ""}>${c.n}</td>`).join("")}</tr>` : ""}
+        ${off ? `<tr><td class="name">Trabajando</td>${working.map((c, i) => `<td class="${days[i] === t0 ? "today" : ""}">${c}</td>`).join("")}</tr>` : ""}
+        ${needD ? `<tr><td class="name">En turno día</td>${cover.map((c, i) => `<td class="${short(days[i], c.d + c.hd, needD) ? "gap" : c.hd && c.d < needD ? "held" : ""} ${days[i] === t0 ? "today" : ""}" ${c.hd ? 'data-tip="Sin cubrir a propósito"' : ""}>${c.d}</td>`).join("")}</tr>` : ""}
+        ${needN ? `<tr><td class="name">En turno noche</td>${cover.map((c, i) => `<td class="${short(days[i], c.n + c.hn, needN) ? "gap" : c.hn && c.n < needN ? "held" : ""} ${days[i] === t0 ? "today" : ""}" ${c.hn ? 'data-tip="Sin cubrir a propósito"' : ""}>${c.n}</td>`).join("")}</tr>` : ""}
       </tfoot>
     </table></div>
     ${badCells.length ? `<div class="notice warn">Turnos sin descanso después de una noche (borde rojo): ${esc(badCells.join(", "))}. ${admin ? "Tócalos para revisar quién más puede cubrir." : ""}</div>` : ""}
