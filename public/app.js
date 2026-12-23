@@ -787,8 +787,8 @@ function printTeamCalendar(first, last) {
       return `<td class="c ${shift || "x"}${wk}">${cellText(u, n, shift)}${override ? "<i>*</i>" : ""}</td>`;
     }).join("");
     return off
-      ? `<tr><th class="who">${esc(u.name)}</th>${cells}<td class="t">${g.countWork}</td><td class="t b" colspan="2">${fmtHours(g.hours)}</td></tr>`
-      : `<tr><th class="who">${esc(u.name)}</th>${cells}<td class="t">${g.countD}</td><td class="t">${g.countN}</td><td class="t b">${g.countD + g.countN}</td></tr>`;
+      ? `<tr><th class="p-name">${esc(u.name)}</th>${cells}<td class="t">${g.countWork}</td><td class="t b" colspan="2">${fmtHours(g.hours)}</td></tr>`
+      : `<tr><th class="p-name">${esc(u.name)}</th>${cells}<td class="t">${g.countD}</td><td class="t">${g.countN}</td><td class="t b">${g.countD + g.countN}</td></tr>`;
   }).join("");
 
   const cover = (kind, need) => days.map((n) => {
@@ -806,13 +806,13 @@ function printTeamCalendar(first, last) {
       <div class="p-title"><h1>${off ? "Horario" : "Turnos"} de ${esc(monthName(m))} de ${y}</h1><p>${esc(hoursLabel())}</p></div>
     </header>
     <table class="p-grid">
-      <thead><tr><th class="who">Persona</th>${days.map((n) => `<th class="${isHoliday(n, ctx) ? "hol" : ""}${weekday(n) >= 5 ? " wk" : ""}">${esc(dowShort(weekday(n)).slice(0, 2))}<b>${Number(dayStr(n).slice(8))}</b></th>`).join("")}
+      <thead><tr><th class="p-name">Persona</th>${days.map((n) => `<th class="${isHoliday(n, ctx) ? "hol" : ""}${weekday(n) >= 5 ? " wk" : ""}">${esc(dowShort(weekday(n)).slice(0, 2))}<b>${Number(dayStr(n).slice(8))}</b></th>`).join("")}
         ${off ? '<th class="t">Días</th><th class="t" colspan="2">Horas</th>' : '<th class="t">Días</th><th class="t">Noches</th><th class="t">Total</th>'}</tr></thead>
       <tbody>${rows || `<tr><td colspan="${days.length + 4}">No hay personas en el calendario.</td></tr>`}</tbody>
       <tfoot>
-        ${off ? `<tr><th class="who">Trabajando</th>${days.map((n) => `<td class="cv">${people.filter((u) => shiftOf(u, n, ctx).shift === "T").length}</td>`).join("")}<td colspan="3"></td></tr>` : ""}
-        ${needD ? `<tr><th class="who">En turno día</th>${cover("D", needD)}<td colspan="3"></td></tr>` : ""}
-        ${needN ? `<tr><th class="who">En turno noche</th>${cover("N", needN)}<td colspan="3"></td></tr>` : ""}
+        ${off ? `<tr><th class="p-name">Trabajando</th>${days.map((n) => `<td class="cv">${people.filter((u) => shiftOf(u, n, ctx).shift === "T").length}</td>`).join("")}<td colspan="3"></td></tr>` : ""}
+        ${needD ? `<tr><th class="p-name">En turno día</th>${cover("D", needD)}<td colspan="3"></td></tr>` : ""}
+        ${needN ? `<tr><th class="p-name">En turno noche</th>${cover("N", needN)}<td colspan="3"></td></tr>` : ""}
       </tfoot>
     </table>
     <footer class="p-foot">

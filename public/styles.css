@@ -501,7 +501,7 @@ dialog .dlg-foot .left { margin-right: auto; }
     border: 0.5pt solid #D3DCE6; text-align: center; padding: 1.2mm 0; font-size: 8pt; white-space: nowrap; background: none;
     text-transform: none; letter-spacing: 0; color: #0D2B45;
   }
-  #print-area .p-grid .who { width: 26mm; text-align: left; padding-left: 2mm; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+  #print-area .p-grid .p-name { width: 26mm; text-align: left; padding-left: 2mm; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
   #print-area .p-grid .t { width: 11mm; font-weight: 600; }
   #print-area .p-grid .t.b { background: #E6F4F1; }
   #print-area .p-grid thead th { background: #0D2B45; color: #fff; font-weight: 500; font-size: 6.5pt; line-height: 1.15; border-color: #0D2B45; }
@@ -509,7 +509,7 @@ dialog .dlg-foot .left { margin-right: auto; }
   #print-area .p-grid thead th.wk { background: #203247; }
   #print-area .p-grid thead th.hol b { color: #FCA5A5; }
   #print-area .p-grid td.c { font-weight: 700; position: relative; height: 8mm; font-size: 9pt; }
-  #print-area .p-grid tbody .who { font-size: 9pt; }
+  #print-area .p-grid tbody .p-name { font-size: 9pt; }
   #print-area .p-grid td.wk { background: #F5F7FA; }
   #print-area .p-grid td.D { background: #FEF3E2; color: #9A5A0A; }
   #print-area .p-grid td.N { background: #E3EBFD; color: #1E40AF; }
